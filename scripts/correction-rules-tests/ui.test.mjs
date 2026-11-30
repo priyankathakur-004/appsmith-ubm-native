@@ -459,6 +459,24 @@ assert(sev.name === "onDeleteRule" && sev.ctx.del.id === "8", JSON.stringify(sev
 push({ saved: [saved2], saveResult: { token: sev.ctx.del.token, ok: true } }); await tick();
 assert(!$(".saved-pill") && document.body.textContent.includes("Deleted “Late fees”"));
 assert($$(".nav-saved").length === 1);
+// Demand units: the chosen unit comes back when the saved rule is reopened
+push({ saveResult: null }); await tick();
+nav("Demand units").click(); await tick();
+await choose([...card("Changes to make").querySelectorAll(".sel")].pop(), "KW", "kw");
+btn("Save rule").click(); await tick();
+input($("#cr-save-name"), "Victra Demand Units"); await tick();
+btn("Save", $(".save-box")).click(); await tick();
+sev = events.pop();
+assert(sev.name === "onSaveRule" && sev.ctx.save.key === "demand" && sev.ctx.save.state.params.newUom === "KW", JSON.stringify(sev.ctx.save.state));
+const dRow = { id: "9", name: "Victra Demand Units", key: "demand", version: "1", by: "a@b.c", state: JSON.parse(JSON.stringify(sev.ctx.save.state)) };
+push({ saved: [dRow, saved2], saveResult: { token: sev.ctx.save.token, row: dRow } }); await tick();
+btn("Clear all", $(".foot")).click(); await tick();
+assert(foot() === "Select a target unit to preview changes.", "cleared");
+nav("Custom rule").click(); await tick();
+$$(".nav-saved")[0].click(); await tick();
+assert($("h1").textContent === "Correct demand units" && $(".saved-pill").textContent.includes("Victra Demand Units"));
+assert([...card("Changes to make").querySelectorAll(".sel")].pop().textContent.includes("KW") && !foot().includes("same as the current unit"), foot());
+assert(document.body.textContent.includes("Selected observation types (26)"));
 ok("saved rules: save, reopen, save over, delete");
 
 const bad = errs.filter(e => !/not wrapped in act/.test(e));
