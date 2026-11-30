@@ -456,6 +456,8 @@ assert(events.length === before2, "first click only arms delete");
 btn("Click again to delete").click(); await tick();
 sev = events.pop();
 assert(sev.name === "onDeleteRule" && sev.ctx.del.id === "8", JSON.stringify(sev));
+assert(btn("Deleting").disabled && !document.body.textContent.includes("Saving"), "delete shows Deleting…, not Saving…");
+assert(btn("Save as new").disabled, "save waits while deleting");
 push({ saved: [saved2], saveResult: { token: sev.ctx.del.token, ok: true } }); await tick();
 assert(!$(".saved-pill") && document.body.textContent.includes("Deleted “Late fees”"));
 assert($$(".nav-saved").length === 1);
