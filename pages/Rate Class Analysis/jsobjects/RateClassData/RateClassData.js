@@ -12,6 +12,7 @@ export default {
 	//
 	// The rest of the page's code:
 	//   TariffApi     the Arcadia calls
+	//   RateEntries   figures entered by hand for months with no bill
 	//   RateAccounts  billing rows to accounts
 	//   RatePricing   pricing and ranking one account
 	// The Excel report is its own object and reads from this one. Calls only ever
@@ -200,6 +201,7 @@ export default {
 		} else {
 			parts.push("No rate beats the current cost");
 		}
+		if (m.enteredMonths) parts.push(`${m.enteredMonths} of ${m.monthCount} month(s) use figures entered by hand`);
 		if (m.nonServiceCount) parts.push(`${m.nonServiceCount} non-full-service rate(s) excluded`);
 		if (m.deliveryOnlyCount) parts.push(`${m.deliveryOnlyCount} delivery-only (deregulated) rate(s) excluded`);
 		if (m.demandIncompleteCount) parts.push(`${m.demandIncompleteCount} no-demand-charge rate(s) excluded (load is demand-metered)`);
@@ -242,11 +244,26 @@ export default {
 		try {
 			const raw = await RC_CustomerUsage.run();
 			const rows = Array.isArray(raw) ? raw : [];
-			const byAcct = RateAccounts.groupByAccount(rows);
+			// The account list is still worth showing without the entered figures, so
+			// this says they are missing and carries on. A run does not: see there.
+			let entries = [];
+			let entriesOk = true;
+			try {
+				entries = await RateEntries.load(customerId);
+			} catch (e) {
+				entriesOk = false;
+				showAlert("The list shows billed data only: " + ((e && e.message) || e), "warning");
+			}
+			const billed = RateAccounts.groupByAccount(rows);
+			const byAcct = RateAccounts.groupByAccount(RateEntries.merge(rows, entries));
 			const inv = [];
 			for (const [key, list] of byAcct.entries()) {
 				const spec = RateAccounts._accountSpec(key, list);
 				if (!spec) continue;
+				// Filling months in cannot help an account Arcadia does not cover.
+				// With the saved figures unread the form would show blanks over them.
+				const canFill = entriesOk && RateAccounts.hasTariffArea(spec.zip, spec.country);
+				const grid = canFill ? RateEntries.grid(key, billed.get(key) || list, entries, spec) : null;
 				inv.push({
 					account_key: key,
 					site: spec.site,
@@ -274,11 +291,15 @@ export default {
 					// and so the count in the results is never unexplained.
 					blocker: spec.blocker,
 					issue: spec.blocker || spec.warning,
-					runnable: !spec.blocker
+					runnable: !spec.blocker,
+					// Only carried where there is something to fill in or already filled
+					// in, so a large customer's list stays small.
+					grid: (grid && (grid.missing || grid.entered || spec.blocker)) ? grid : null
 				});
 			}
 			inv.sort((a, b) => b.actual_annual - a.actual_annual);
 			await storeValue("rc_inventory", inv, false);
+			await storeValue("rc_inv_customer", customerId, false);
 		} catch (e) {
 			await storeValue("rc_status", "Could not load the account list: " + ((e && e.message) || e));
 		} finally {
@@ -293,6 +314,26 @@ export default {
 		const rows = Array.isArray(a) ? a : [];
 		const loc = appsmith.store.rc_f_location || "";
 		return loc ? rows.filter(r => String(r.location_id) === String(loc)) : rows;
+	},
+
+	// Save from the entry form. The widget sends the months that changed. The form
+	// closes when rc_entry_saved moves, so a failed save leaves the typing in place.
+	// Results already on screen are kept: they may have taken many minutes, and they
+	// say nothing about this account until it is run again.
+	async saveEntries(accountKey, rows) {
+		// The customer the list was loaded for, not whatever the dropdown says now.
+		const customerId = appsmith.store.rc_inv_customer;
+		if (!customerId || !accountKey || !Array.isArray(rows) || !rows.length) return;
+		try {
+			await RateEntries.save(customerId, accountKey, rows);
+		} catch (e) {
+			showAlert(RateEntries.saveError(e), "error");
+			await storeValue("rc_entry_failed", Number(appsmith.store.rc_entry_failed || 0) + 1, false);
+			return;
+		}
+		await storeValue("rc_entry_saved", Number(appsmith.store.rc_entry_saved || 0) + 1, false);
+		showAlert("Saved. Run the account to use the new figures.", "success");
+		await RateClassData.loadInventory();
 	},
 
 	// Run one account. Shares the whole pipeline with the all-accounts run so the
@@ -351,7 +392,10 @@ export default {
 			// Per-account rather than one customer-wide window: sites stop and start
 			// billing at different times, so a shared window would model a closed site
 			// against months it has no bills for and read as a huge fake saving.
-			const byAcct = RateAccounts.groupByAccount(rows);
+			// Saved figures that cannot be read stop the run. Pricing without them would
+			// give a different answer with nothing on the page to show why.
+			const entries = await RateEntries.load(customerId);
+			const byAcct = RateAccounts.groupByAccount(RateEntries.merge(rows, entries));
 
 			const specs = [];
 			const skipped = [];
@@ -474,7 +518,8 @@ export default {
 					annual_kwh: Math.round(sp.annualKwh),
 					peak_kw: Math.round(sp.peakKw),
 					actual_annual: Number(sp.actualAnnual.toFixed(2)),
-					warning: sp.warning || ""
+					warning: sp.warning || "",
+					entered_months: sp.enteredMonths
 				};
 				// Month rows and charge categories ride along so the workbook can print
 				// the billed history without re-querying.
@@ -638,6 +683,7 @@ export default {
 				locationsModeled: portfolio.filter(r => r.status === "OK" || r.savings != null).length,
 				locationsRun: portfolio.length,
 				withSaving: portfolio.filter(r => r.savings > 0).length,
+				enteredAccounts: portfolio.filter(r => r.entered_months).length,
 				demandSuspect: portfolio.filter(r => r.status === "Demand data unreliable").length,
 				notModeled: portfolio.filter(r => r.status === "Not modeled").length,
 				skipped,
@@ -676,9 +722,9 @@ export default {
 				await storeValue("rc_all_tariffs", a0.out.allTariffs || [], false);
 				await storeValue("rc_usage", a0.spec.months.map(m => ({
 					month: m.month, kwh: m.kwh, kw: m.kw, actual_charges: m.actual,
-					supply_charges: m.supply, delivery_charges: m.delivery
+					supply_charges: m.supply, delivery_charges: m.delivery, entered: m.entered
 				})), false);
-				await storeValue("rc_meta", Object.assign({}, a0.out.meta || {}, { accountName: a0.spec.name }), false);
+				await storeValue("rc_meta", Object.assign({}, a0.out.meta || {}, { accountName: a0.spec.name, enteredMonths: a0.spec.enteredMonths }), false);
 				await storeValue("rc_lineitems", liByLoc[String(a0.spec.id)] || null, false);
 			}
 
@@ -743,6 +789,7 @@ export default {
 		} else {
 			parts.push("No account modeled cheaper than its current cost");
 		}
+		if (m.enteredAccounts) parts.push(`${m.enteredAccounts} account(s) include figures entered by hand`);
 		if (m.basisMismatchCount) parts.push(`⚠ ${m.basisMismatchCount} account(s) are compared against a rate priced far from what they actually pay — usually a rate covering different service from the bill; check those before quoting them`);
 		if (m.demandSuspect) parts.push(`⚠ ${m.demandSuspect} account(s) have unreliable kW data — no recommendation made for those`);
 		// Two different things were both called "not modeled": accounts that were

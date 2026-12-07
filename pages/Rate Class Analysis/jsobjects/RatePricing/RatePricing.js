@@ -579,8 +579,13 @@ export default {
 			basis: "actual = customer charge + other" });
 		groups.push({ group: "Taxes", actual: num(c.taxes), modeled: m.taxes,
 			basis: "actual = taxes; modeled = tax-named lines in the rate" });
-		if (Math.abs(num(c.unclassified)) > 0.5) {
-			groups.push({ group: "Unclassified", actual: num(c.unclassified), modeled: 0,
+		const unsplit = num(c.enteredUnsplit);
+		if (Math.abs(unsplit) > 0.5) {
+			groups.push({ group: "Entered by hand, not split", actual: unsplit, modeled: 0, entered: true,
+				basis: "charges typed in as one figure; this account's bills give no breakdown to divide them by" });
+		}
+		if (Math.abs(num(c.unclassified) - unsplit) > 0.5) {
+			groups.push({ group: "Unclassified", actual: num(c.unclassified) - unsplit, modeled: 0,
 				basis: "billed cost UBM assigns to no category; shown rather than spread across the groups so the total stays exact" });
 		}
 
@@ -614,7 +619,9 @@ export default {
 		// Only what was billed and has nothing to answer it. Never more than the
 		// billed amount itself — subtracting a negative modeled side would inflate
 		// the gap past the money that was actually charged.
-		const gapGroups = groups.filter(g => g.oneSided && g.actual > g.modeled);
+		// A figure typed in without a breakdown is the whole bill, energy included, so
+		// it is not a charge the rate lacks.
+		const gapGroups = groups.filter(g => g.oneSided && !g.entered && g.actual > g.modeled);
 		const structuralGap = gapGroups.reduce((t, g) => t + Math.max(0, g.actual - Math.max(0, g.modeled)), 0);
 
 		return {

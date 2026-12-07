@@ -1,0 +1,49 @@
+-- Save the months someone filled in for one account. Prepared statements are
+-- off, so the values arrive as one JSON literal whose single quotes the page has
+-- already doubled. A month with every figure blank is removed; the rest are added
+-- or replaced.
+WITH input AS (
+    SELECT '{{ this.params.payload || "{}" }}'::jsonb AS p
+),
+typed AS (
+    SELECT
+        (i.p ->> 'cust')::int AS customer_id,
+        i.p ->> 'key'         AS account_key,
+        i.p ->> 'by'          AS who,
+        x.month, x.kwh, x.kw, x.supply, x.delivery, x."full" AS full_service,
+        COALESCE(x.kwh, x.kw, x.supply, x.delivery, x."full") IS NULL AS is_blank
+    FROM input i
+    CROSS JOIN LATERAL jsonb_to_recordset(i.p -> 'rows')
+        AS x(month date, kwh numeric, kw numeric, supply numeric, delivery numeric, "full" numeric)
+    WHERE COALESCE((i.p ->> 'cust')::int, 0) > 0
+      AND COALESCE(i.p ->> 'key', '') <> ''
+),
+removed AS (
+    DELETE FROM ubm_app.rate_entered_months m
+    USING typed t
+    WHERE t.is_blank
+      AND m.customer_id = t.customer_id
+      AND m.account_key = t.account_key
+      AND m.month = t.month
+    RETURNING 1
+),
+saved AS (
+    INSERT INTO ubm_app.rate_entered_months
+        (customer_id, account_key, month, kwh, kw, supply_charges, delivery_charges,
+         full_service_charges, created_by, updated_by)
+    SELECT customer_id, account_key, month, kwh, kw, supply, delivery, full_service, who, who
+    FROM typed
+    WHERE NOT is_blank
+    ON CONFLICT (customer_id, account_key, month) DO UPDATE SET
+        kwh = EXCLUDED.kwh,
+        kw = EXCLUDED.kw,
+        supply_charges = EXCLUDED.supply_charges,
+        delivery_charges = EXCLUDED.delivery_charges,
+        full_service_charges = EXCLUDED.full_service_charges,
+        updated_by = EXCLUDED.updated_by,
+        updated_at = now()
+    RETURNING 1
+)
+SELECT
+    (SELECT COUNT(*) FROM saved)   AS saved,
+    (SELECT COUNT(*) FROM removed) AS removed;

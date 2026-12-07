@@ -69,10 +69,12 @@ export default {
 			&& (Number(r.delivery_charges) || 0) !== 0);
 		const MAX_IN_TRANSIT = 2;
 		let incompleteDropped = 0;
+		// A side someone typed in counts as arrived, even if they typed zero.
+		const arrived = (r, f) => (Number(r[f + "_charges"]) || 0) !== 0 || (r.entered || []).indexOf(f) >= 0;
 		if (twoStream) {
 			while (sorted.length > 1 && incompleteDropped < MAX_IN_TRANSIT) {
 				const m0 = sorted[0];
-				if ((Number(m0.supply_charges) || 0) !== 0 && (Number(m0.delivery_charges) || 0) !== 0) break;
+				if (arrived(m0, "supply") && arrived(m0, "delivery")) break;
 				sorted = sorted.slice(1);
 				incompleteDropped += 1;
 			}
@@ -95,6 +97,10 @@ export default {
 			delivery: Number(r.delivery_charges) || 0,
 			supplyAcct: TariffApi._pickStr(r, ["supply_account_code"]),
 			fullService: Number(r.full_service_charges) || 0,
+			// Which of this month's figures were typed in rather than billed. Absent
+			// on a month that is entirely UBM's.
+			entered: r.entered,
+			enteredUnsplit: Number(r.entered_unsplit) || 0,
 			// UBM's own classification of the bill. This is the actual side of the
 			// charge comparison — see _buildLineItemCompare for why the line-item table
 			// cannot be used for it.
@@ -150,11 +156,16 @@ export default {
 		// Whatever the categories do not account for. Carried explicitly so the
 		// comparison still totals to what was actually billed.
 		chgTotals.unclassified = actualAnnual - CHG_KEYS.reduce((t, k) => t + chgTotals[k], 0);
+		// The part of that which was typed in on an account whose bills give no way to
+		// divide it. It is not billed cost UBM failed to classify, so the comparison
+		// shows it separately.
+		chgTotals.enteredUnsplit = sum(m => m.enteredUnsplit);
 		chgSupply.unclassified = supplyAnnual - CHG_KEYS.reduce((t, k) => t + chgSupply[k], 0);
 		// A competitive contract exists only where the supplier billed separately. A
 		// Full Service invoice is the utility doing both, so there is no contract to
 		// compare and reporting a saving against one would be inventing it.
 		const hasSupply = supplyAnnual !== 0;
+		const enteredMonths = months.filter(m => m.entered && m.entered.length).length;
 
 		const vaLabel = [supplyVa ? supplyVa + " (supply)" : "", deliveryVa ? deliveryVa + " (delivery)" : ""]
 			.filter(Boolean).join(" / ");
@@ -190,6 +201,7 @@ export default {
 			bundledActual: (supplyAnnual !== 0) || (fullServiceAnnual !== 0),
 			chgTotals, chgSupply,
 			incompleteDropped,
+			enteredMonths,
 			blocker: RateAccounts._blockingIssue(months, zip, country, state, vendor),
 			warning: RateAccounts._dataWarning(months, vendor, firstOf("account_status"), incompleteDropped)
 		};
@@ -307,6 +319,8 @@ export default {
 		if (/closed/i.test(String(accountStatus || ""))) {
 			out.push("Account is closed — the comparison is historical, there is no rate to move it to");
 		}
+		const entered = months.filter(m => m.entered && m.entered.length).length;
+		if (entered) out.push(`${entered} month(s) use figures entered by hand`);
 		if (!vendor) out.push("No utility on the bills — every utility serving the ZIP will be priced");
 		if (months.length < term) out.push(`Only ${months.length} of ${term} months of data`);
 		const kwIssues = RateAccounts.demandIssues(months);
@@ -353,6 +367,12 @@ export default {
 	analysisTerm() {
 		const t = Number(appsmith.store.rc_term);
 		return (t === 24 || t === 36) ? t : 12;
+	},
+
+	// Can tariffs be looked up for this account at all? Same two tests as the first
+	// blockers above.
+	hasTariffArea(zip, country) {
+		return RateAccounts._isUSCountry(country) && String(zip || "").trim().length >= 3;
 	},
 
 	// Is this country value the United States? (Genability only covers U.S.)

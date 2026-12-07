@@ -252,10 +252,11 @@ export default {
 		sheets.push({ name: "Supplier Change", rows: sc });
 
 		// ---- Account Detail ---------------------------------------------------
-		const det = [["Account detail — monthly billed history"],
-			["Supply and delivery are separate invoices against the same meter. Consumption is the metered volume, counted once — never the sum of the two, which would double the kWh."],
+		const det = [["Account detail — monthly history"],
+			["Supply and delivery are separate invoices against the same meter. Consumption is the metered volume, counted once — never the sum of the two, which would double the kWh. The last column names any figure that was entered by hand because UBM had no bill for it."],
 			["Site", "Account", "Virtual accounts", "Month", "kWh", "Peak kW",
-			 "Supply $", "Delivery $", "Full service $", "Total $", "¢/kWh"]];
+			 "Supply $", "Delivery $", "Full service $", "Total $", "¢/kWh", "Entered by hand"]];
+		const ENTERED = { kwh: "kWh", kw: "kW", supply: "supply $", delivery: "delivery $", full: "full service $" };
 		for (const r of rows) {
 			const a = accounts[String(r.location_id)];
 			if (!a) continue;
@@ -264,7 +265,7 @@ export default {
 				det.push([r.site, r.account_code, r.virtual_accounts, String(m.month).slice(0, 7),
 					Number((m.kwh || 0).toFixed(2)), Number((m.kw || 0).toFixed(2)),
 					money(m.supply), money(m.delivery), money(m.fullService), money(m.actual),
-					cents(m.actual, m.kwh)]);
+					cents(m.actual, m.kwh), (m.entered || []).map(f => ENTERED[f]).join(", ")]);
 			}
 			det.push(["", "", "", "account total", Math.round(a.annualKwh), Math.round(a.peakKw),
 				money(a.supplyAnnual), money(a.deliveryAnnual), money(a.fullServiceAnnual),
@@ -338,7 +339,7 @@ export default {
 
 		// ---- Actual Charge Detail ---------------------------------------------
 		const acd = [["Actual billed charges by category"],
-			["Straight from UBM, split by invoice. This is the actual side of the comparison, shown once per account rather than repeated against every rate. Unclassified is billed cost UBM assigns to no category; it is carried explicitly rather than spread across the others so the total stays exact."],
+			["From UBM, split by invoice, plus any charges entered by hand (see Account Detail). This is the actual side of the comparison, shown once per account rather than repeated against every rate. Unclassified is billed cost UBM assigns to no category; it is carried explicitly rather than spread across the others so the total stays exact."],
 			["Site", "Account", "Stream", "Consumption", "Generation", "Commodity", "Demand",
 			 "Customer", "Taxes", "Other", "Unclassified", "TOTAL"]];
 		const CHG = ["consumption", "generation", "commodity", "demand", "customer", "taxes", "other", "unclassified"];
@@ -412,6 +413,11 @@ export default {
 		p("Actual cost");
 		p("In a deregulated market the same meter is billed twice: a Supply Only invoice from the competitive supplier and a Distribution Only invoice from the utility. Actual cost is the two together. A supplier change opens a new virtual account under a supplier-assigned number; those are chained back together by virtual account group, and the supply and delivery chains are joined by the utility's account number, which both begin under. Nothing is double-counted: consumption is taken from the delivery bill, which is the metered volume, and falls back to the supply bill's generation figure only for a month where the supplier alone billed.");
 		p("A third bill type, Full Service, is the utility supplying and delivering on one invoice. Those accounts hold no competitive contract, so no contract-versus-utility figure is reported for them; the alternative-rate comparison still applies and is what to read.");
+		const typed = rows.filter(r => r.entered_months);
+		if (typed.length) {
+			p("Figures entered by hand: " + typed.length + " account(s) include months where UBM had no bill, or only part of one, and someone filled in the missing usage, demand or charges on the page. They only ever fill blanks; a figure UBM billed is never replaced. The Account Detail sheet names each one. An entered charge is a single amount, so it is divided between charge categories in the proportions of the account's own billed months. Affected: "
+				+ typed.map(r => r.account_code + " (" + r.entered_months + " month(s))").join(", ") + ".");
+		}
 		p("");
 		p("Utility comparison");
 		p("Every currently effective, non-closed, commercial (GENERAL customer class) rate class published by the serving utility was priced on the account's own monthly consumption and demand readings through the Arcadia/Genability tariff API, as one annual calculation per rate. These are bundled utility rates — delivery plus default generation — which is what the account would have paid had it never gone to a competitive supplier, so they are comparable to supply and delivery combined.");

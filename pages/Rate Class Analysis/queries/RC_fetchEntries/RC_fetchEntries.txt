@@ -1,0 +1,14 @@
+-- Monthly figures entered by hand for one customer's accounts, used to fill
+-- months UBM has no bill for. Kept in the app's own database, never in UBM.
+SELECT
+    account_key,
+    TO_CHAR(month, 'YYYY-MM-DD') AS month,
+    kwh,
+    kw,
+    supply_charges,
+    delivery_charges,
+    full_service_charges,
+    updated_by
+FROM ubm_app.rate_entered_months
+WHERE customer_id = {{ Number(this.params.cust) || 0 }}
+ORDER BY account_key, month;

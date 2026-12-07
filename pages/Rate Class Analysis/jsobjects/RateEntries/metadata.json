@@ -1,0 +1,24 @@
+{
+  "gitSyncId": "6a42383420f165a7650f6c4d_4e55fd47-558d-43fa-b842-d3d731ab119d",
+  "id": "Rate Class Analysis_RateEntries",
+  "unpublishedCollection": {
+    "name": "RateEntries",
+    "pageId": "Rate Class Analysis",
+    "pluginId": "js-plugin",
+    "pluginType": "JS",
+    "variables": [
+      {
+        "name": "_FIELDS",
+        "value": "{\n\t\tkwh: \"kwh\",\n\t\tkw: \"kw\",\n\t\tsupply: \"supply_charges\",\n\t\tdelivery: \"delivery_charges\",\n\t\tfull: \"full_service_charges\"\n\t}"
+      },
+      {
+        "name": "_CATEGORIES",
+        "value": "[\"consumption\", \"generation\", \"commodity\", \"demand\", \"customer\", \"taxes\", \"other\"]"
+      },
+      {
+        "name": "_LOADED_MONTHS",
+        "value": "24"
+      }
+    ]
+  }
+}
