@@ -37,7 +37,7 @@
   "mobileRightColumn": 21,
   "mobileTopRow": 32,
   "needsErrorInfo": false,
-  "onClick": "{{ RateClassData.exportWorkbook() }}",
+  "onClick": "{{ RateWorkbook.exportWorkbook() }}",
   "parentColumnSpace": 13.83,
   "parentId": "zbxesfkigw",
   "parentRowSpace": 10,

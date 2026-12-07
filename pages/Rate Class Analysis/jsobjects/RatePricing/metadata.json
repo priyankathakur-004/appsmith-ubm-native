@@ -1,0 +1,20 @@
+{
+  "gitSyncId": "6a42383420f165a7650f6c4d_9540c187-1961-430a-bcd5-f96b75e9bc1e",
+  "id": "Rate Class Analysis_RatePricing",
+  "unpublishedCollection": {
+    "name": "RatePricing",
+    "pageId": "Rate Class Analysis",
+    "pluginId": "js-plugin",
+    "pluginType": "JS",
+    "variables": [
+      {
+        "name": "_MAX_TARIFFS",
+        "value": "80"
+      },
+      {
+        "name": "_CALC_CONCURRENCY",
+        "value": "6"
+      }
+    ]
+  }
+}

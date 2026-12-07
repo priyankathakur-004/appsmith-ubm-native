@@ -1,0 +1,28 @@
+{
+  "gitSyncId": "6a42383420f165a7650f6c4d_3385a5cf-8ff5-44d4-bcaf-2d1f68740004",
+  "id": "Rate Class Analysis_TariffApi",
+  "unpublishedCollection": {
+    "name": "TariffApi",
+    "pageId": "Rate Class Analysis",
+    "pluginId": "js-plugin",
+    "pluginType": "JS",
+    "variables": [
+      {
+        "name": "_GENABILITY_BASE",
+        "value": "\"https://api.genability.com\""
+      },
+      {
+        "name": "_GENABILITY_AUTH",
+        "value": "\"Basic ZjVjOGRlNmYtZTYyMi00ZTY3LTljNjctN2Y0MDg3ODFmMDQ5OmNkZTk1ZTQwLWYxNDUtNGQzNy05ZTdiLWNhYzFkY2M1ZmRkYw==\""
+      },
+      {
+        "name": "_RETRIES",
+        "value": "3"
+      },
+      {
+        "name": "_RETRY_BASE_MS",
+        "value": "400"
+      }
+    ]
+  }
+}
