@@ -72,6 +72,19 @@ export default {
 	// =====================================================================
 	// What is blank
 	// =====================================================================
+	// The months figures can be entered for: as far back as bills are loaded, up to
+	// last month. The current month is not over, so it only counts if it is billed.
+	_range(list) {
+		const now = moment().startOf("month");
+		const newest = list.map(r => String(r.month).slice(0, 7)).sort().pop();
+		const last = now.clone().subtract(1, "months").format("YYYY-MM");
+		return {
+			first: now.clone().subtract(RateEntries._LOADED_MONTHS, "months").format("YYYY-MM"),
+			last: newest > last ? newest : last,
+			newestBill: newest
+		};
+	},
+
 	// Which charge columns this account is billed in. A supplier's invoice means
 	// there is a utility invoice for the same meter, so supply always brings
 	// delivery with it.
@@ -140,11 +153,11 @@ export default {
 		const shares = RateEntries._categoryShares(list);
 		const month = (r) => String(r.month).slice(0, 7);
 		const billed = new Map(list.map(r => [month(r), r]));
-		const newest = list.map(month).sort().pop();
+		const range = RateEntries._range(list);
 		const done = new Map(billed);
 		for (const e of entries) {
 			const mk = month(e);
-			if (mk > newest) continue;
+			if (mk > range.last || mk < range.first) continue;
 			const row = billed.get(mk) || null;
 			if (!row && !RateEntries._completeMonth(e, cols)) continue;
 			const fields = RateEntries._openFields(row, cols).filter(f => {
@@ -226,20 +239,21 @@ export default {
 	//   list    - the account's rows as billed
 	//   entries - the customer's entries
 	//   spec    - the account as assembled from the merged rows
-	// It runs from the newest bill back to the start of the window that would be
-	// priced, so a recent month left out for a missing invoice is on it too.
+	// It shows every month that can be entered. Only gaps inside the window that
+	// would be priced count as missing: a bill that is not due yet, or anything after
+	// an account closed, can be filled in but is not a fault.
 	grid(key, list, entries, spec) {
 		const month = (r) => String(r.month).slice(0, 7);
 		const cols = RateEntries._chargeFields(list);
 		const billed = new Map(list.map(r => [month(r), r]));
 		const mine = new Map((entries || []).filter(e => String(e.account_key) === String(key)).map(e => [month(e), e]));
 		const filled = new Map((mine.size ? RateEntries._fill(list, Array.from(mine.values())) : list).map(r => [month(r), r]));
-		const newest = list.map(month).sort().pop();
-		const limit = moment().startOf("month").subtract(RateEntries._LOADED_MONTHS, "months").format("YYYY-MM");
-		let start = moment((spec.periodTo || newest) + "-01").subtract(RateAccounts.analysisTerm() - 1, "months").format("YYYY-MM");
-		if (start < limit) start = limit;
+		const range = RateEntries._range(list);
+		const term = RateAccounts.analysisTerm();
+		const windowEnd = spec.periodTo > range.newestBill ? spec.periodTo : range.newestBill;
+		const windowStart = moment((spec.periodTo || range.newestBill) + "-01").subtract(term - 1, "months").format("YYYY-MM");
 		const rows = [];
-		for (let m = moment(newest + "-01"); m.format("YYYY-MM") >= start; m = m.clone().subtract(1, "months")) {
+		for (let m = moment(range.last + "-01"); m.format("YYYY-MM") >= range.first; m = m.clone().subtract(1, "months")) {
 			const mk = m.format("YYYY-MM");
 			const row = billed.get(mk) || null;
 			const e = mine.get(mk) || null;
@@ -250,10 +264,10 @@ export default {
 				if (open.indexOf(f) < 0) out.v[f] = row ? Number(row[c]) || 0 : 0;
 				else if (e && e[c] != null && e[c] !== "") out.e[f] = Number(e[c]);
 			}
-			out.missing = RateEntries._stillMissing(filled.get(mk), cols);
+			out.missing = mk >= windowStart && mk <= windowEnd && RateEntries._stillMissing(filled.get(mk), cols);
 			rows.push(out);
 		}
-		return { cols: cols, rows: rows, missing: rows.filter(r => r.missing).length,
+		return { cols: cols, rows: rows, term: term, later: range.last > range.newestBill, missing: rows.filter(r => r.missing).length,
 			entered: rows.filter(r => Object.keys(r.e).length).length };
 	},
 

@@ -294,7 +294,7 @@ export default {
 					runnable: !spec.blocker,
 					// Only carried where there is something to fill in or already filled
 					// in, so a large customer's list stays small.
-					grid: (grid && (grid.missing || grid.entered || spec.blocker)) ? grid : null
+					grid: (grid && (grid.missing || grid.entered || grid.later || spec.blocker)) ? grid : null
 				});
 			}
 			inv.sort((a, b) => b.actual_annual - a.actual_annual);
