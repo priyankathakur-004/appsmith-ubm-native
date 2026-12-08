@@ -517,9 +517,10 @@ export default {
 				source: ['bill_management_v2.reports_customer_monthly_usage', 'bill_management_v2.locations (site details)'],
 				rules: [
 					'Usage is prorated to calendar months.',
-					'Third-party supply: a Supply Only row shows 0 usage when the same location, utility and month has a delivery bill, so usage is counted once. Its cost is always counted.'
+					'Third-party supply: a Supply Only row shows 0 usage when the same location, utility and month has a delivery bill, so usage is counted once. Its cost is always counted.',
+					'Peak kW is the highest metered demand on the bills for the month; a blank means no reading.'
 				],
-				about: 'Monthly usage and cost, prorated to calendar months. One row per location + account + meter + utility + month. Use it for usage, total cost, trends, per-square-foot and weather questions.',
+				about: 'Monthly usage and cost, prorated to calendar months. One row per location + account + meter + utility + month. Use it for usage, total cost, peak demand, load factor, supply price, trends, per-square-foot and weather questions.',
 				cols: [
 					['month', 'date', 'first day of the calendar month'],
 					['utility', 'text', 'utility type in capitals, e.g. ELECTRIC, NATURALGAS, WATER'],
@@ -535,6 +536,8 @@ export default {
 					['vendor', 'text', 'utility company name'],
 					['consumption', 'numeric', "usage for the month, in consumption_unit, counted once: a Supply Only row shows 0 when the same location's delivery bill already carries that usage, but its cost is still in cost. So SUM(cost) / SUM(consumption) is the all-in rate"],
 					['consumption_unit', 'text', 'unit of consumption, e.g. kWh, therms, gallons'],
+					['supply_consumption', 'numeric', 'usage the supplier billed for, in consumption_unit; filled only on Supply Only rows. It is the same energy as consumption, so never add the two'],
+					['peak_kw', 'numeric', 'highest metered electric demand for the month in kW; empty when there is no reading (and on Supply Only rows)'],
 					['cost', 'numeric', 'total charges in US dollars'],
 					['cdd', 'numeric', 'cooling degree days for the month'],
 					['hdd', 'numeric', 'heating degree days for the month']
@@ -542,9 +545,11 @@ export default {
 				notes: [
 					'Usage means SUM(consumption) grouped by utility and consumption_unit; cost, spend or "how much we paid" means SUM(cost).',
 					'A rate ($ per kWh, per therm, all-in rate) is a ratio of totals, ROUND(SUM(cost) / NULLIF(SUM(consumption), 0), 4) per utility and unit, never an average of row rates.',
-					'A rate by vendor is all-in only for Full Service bills: with third-party supply the supplier (Supply Only) has the cost but no usage and the delivery company (Distribution Only) only the delivery cost. For rates by vendor, group by vendor and bill_type too and return the cost and usage beside the rate, leaving the rate empty for Supply Only (CASE WHEN bill_type = \'Supply Only\' THEN NULL ...): their usage is counted on the delivery bill, so any rate there is meaningless; an all-in rate across suppliers is by location, utility or overall.',
+					"A rate by vendor is all-in only for Full Service bills: with third-party supply the supplier (Supply Only) has the supply cost and the delivery company (Distribution Only) only the delivery cost. For rates by vendor, group by vendor and bill_type too and return the cost and usage beside the rate; on Supply Only rows divide by supply_consumption, not consumption. An all-in rate across suppliers is by location, utility or overall.",
+					"Supply price (supply cost per kWh, what the supplier charges) is SUM(cost) / NULLIF(SUM(supply_consumption), 0) over rows with bill_type = 'Supply Only'. Full Service bills do not separate supply, so they have no supply price: leave them out and never use their all-in rate in its place.",
 					'Total cost includes every utility on the bills (electric, gas, water, sewer, waste and any other); leave none out unless the question names utilities.',
-					'Electricity usage is energy (kWh). Demand (kW) is not in this table: give it only when the question asks for demand, kW or peak, from line_items.',
+					'Electricity usage is energy (kWh); demand is peak_kw (kW). Give demand only when the question asks for demand, kW, peak or load factor. Demand is a peak: take MAX(peak_kw), never SUM or AVG across months, meters or bill types. A site can have several accounts, each with its own peak, so show demand per account (location_name and account) unless the question asks for site totals; a highest reading for a site is the highest of its accounts, not their sum.',
+					"Load factor is per account and month: SUM(consumption) / NULLIF(MAX(peak_kw) * 24 * days in the month, 0), as a percentage, with days in the month = EXTRACT(DAY FROM (month + INTERVAL '1 month' - INTERVAL '1 day')). Return the kWh and peak kW beside it. Leave out months with no peak_kw.",
 					'Degree days (cdd, hdd) describe a site and month, and every meter row repeats them: take one value per location and month (MAX), never a SUM across meters or accounts; across several sites, average those site values.',
 					'"Electricity" or "power" is UPPER(utility) = \'ELECTRIC\'; "gas" is UPPER(utility) = \'NATURALGAS\'. Site, building, facility, store or property means location; utility company, provider or supplier means vendor; delivery vs supply means bill_type.'
 				]
@@ -576,7 +581,7 @@ export default {
 				],
 				notes: [
 					"Supply, delivery, distribution, taxes, fees and other kinds of charge are the bill's own categories: group or filter by category, matched case-insensitively against the company's categories listed below, not by charge_code.",
-					"Usage Information lines are readings, not charges (charge 0): leave them out of dollar totals. Peak demand reads lines with UPPER(unit) = 'KW', meter readings first: COALESCE(MAX(quantity) FILTER (WHERE UPPER(category) = 'USAGE INFORMATION'), MAX(quantity)) per account or location (and month if asked). Charge lines' kW can be mis-keyed (millions of kW), so they count only where a location has no readings; never filter the category in WHERE. Demand charges are dollar lines in a demand category.",
+					"Usage Information lines are readings, not charges (charge 0): leave them out of dollar totals. Peak demand comes from peak_kw in monthly_usage. Only when the question asks for demand as printed on particular bills, or by invoice date, read lines with UPPER(unit) = 'KW' here, meter readings first: COALESCE(MAX(quantity) FILTER (WHERE UPPER(category) = 'USAGE INFORMATION'), MAX(quantity)) per account or location (and month if asked). Charge lines' kW can be mis-keyed (millions of kW), so they count only where a location has no readings; never filter the category in WHERE. Demand charges are dollar lines in a demand category.",
 					"Late fees are charge_code = 'LATEFEE' only, refunds (negative charges) netted off. Penalties (charge_code = 'OTH_PENALTY') are separate: include them only when the question asks about penalties.",
 					'Never add quantities across different units (kWh and kW are different things).'
 				]
@@ -662,6 +667,37 @@ export default {
 					['location_id', 'integer', 'site id (may be empty)'],
 					['location_name', 'text', 'site name (may be empty)']
 				]
+			},
+			account_rates: {
+				label: 'Rates on bills',
+				source: ['bill_management_v2.bill_items (rate code)', 'bill_metas, bill_records', 'bill_items_virtual_accounts and locations (location)', 'providers_pretty_name and customers_vendors_pretty_name (vendor names)'],
+				rules: [
+					'The rate is the one printed on each bill; punctuation is evened out so spellings of one rate group together.',
+					"Long rate names are cut short on many bills, so one rate can still appear under two names.",
+					"Suppliers' bills carry the supplier's name, not a rate."
+				],
+				about: "The utility rate (rate class, tariff, schedule) printed on each bill. One row per bill + service + location. Use it for which rate an account is on, how many accounts are on each rate, and accounts whose rate changed. It has no usage, cost or tariff prices: it cannot say what a rate charges or whether another would be cheaper.",
+				cols: [
+					['bill_id', 'integer', 'UBM bill id'],
+					['invoice_date', 'timestamp', 'bill statement date (midnight)'],
+					['invoice_month', 'date', 'first day of the invoice month'],
+					['utility', 'text', 'utility type in capitals, e.g. ELECTRIC'],
+					['bill_type', 'text', 'Full Service, Distribution Only or Supply Only'],
+					['vendor', 'text', 'utility company name'],
+					['location_id', 'integer', 'site id (may be empty)'],
+					['location_name', 'text', 'site name (may be empty)'],
+					['account', 'text', 'utility account number, the same as monthly_usage.account'],
+					['meter', 'text', 'meter serial (may be empty)'],
+					['rate', 'text', 'rate name in capitals with punctuation replaced by spaces, e.g. GENERAL SERVICE SCHEDULE G; group and filter by this'],
+					['rate_code', 'text', 'the rate exactly as printed, for display']
+				],
+				notes: [
+					"Leave out supplier rows (bill_type = 'Supply Only', written bill_type IS DISTINCT FROM 'Supply Only' so empty ones stay) unless the question is about suppliers: there rate holds the supplier's name.",
+					"The same rate name at two utilities is two different rates: always group by vendor and rate together.",
+					"Names are often cut at about 32 characters: match a rate the question names with a short distinctive part (rate ILIKE '%LARGE GENERAL SERVICE%'), not the whole name. Never merge or guess rates beyond that.",
+					'An account\'s current rate is the one on its newest bill: SELECT DISTINCT ON (account, utility, meter) ... ORDER BY account, utility, meter, invoice_date DESC, over rows where rate is filled. Count accounts with COUNT(DISTINCT account).',
+					'To put usage, cost or demand beside a rate, first reduce account_rates to one row per account, location_id and utility in a WITH step (the current rate) and join it to monthly_usage on all three. Never join the tables row by row: every bill would repeat the usage. Do not join on vendor, which is spelled differently in the two tables.'
+				]
 			}
 		};
 	},
@@ -689,8 +725,8 @@ The user is this company: "my", "our", "we" and "us" in the question mean this c
 
 Rules:
 - Return only the SQL, with no explanation and no markdown.
-- One statement: SELECT, or WITH ... SELECT. Read only the tables above; they can be joined on location_id (and bill_errors to error_bills on bill_ref). No semicolon, no comments.
-- Pick the table that fits the question. Total cost and usage come from monthly_usage; breakdowns of a bill's charges come from line_items; late or missing bills come from late_bills; bill errors and validation problems come from bill_errors.
+- One statement: SELECT, or WITH ... SELECT. Read only the tables above; they can be joined on location_id (bill_errors to error_bills on bill_ref; account_rates to monthly_usage on account, location_id and utility, after reducing it to one row per account). No semicolon, no comments.
+- Pick the table that fits the question. Total cost, usage, peak demand, load factor and supply price come from monthly_usage; which rate or tariff an account is on comes from account_rates; breakdowns of a bill's charges come from line_items; late or missing bills come from late_bills; bill errors and validation problems come from bill_errors.
 - Compare text values case-insensitively (UPPER(col) = 'KWH'): units, utilities, names and categories vary in case and spelling.
 - A full name of a site, vendor or account in the question (Site 95, account A410603u731) is matched whole: UPPER(location_name) = UPPER('Site 95'), never ILIKE '%site 95%', which also finds Site 950. Use ILIKE '%...%' only for part of a name (ILIKE '%cherry creek%').
 - Never add consumption or quantities across different utilities or units: group by the utility and unit whenever you sum them. Dollars can be added across utilities.

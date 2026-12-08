@@ -37,6 +37,11 @@ monthly_usage AS (
             ELSE m.total_consumption
         END                                                    AS consumption,
         m.total_consumption_uom                                AS consumption_unit,
+        -- The kWh the supplier billed for, on its own row only: supply price is
+        -- that row's cost over this. Never added to consumption (same kWh).
+        CASE WHEN m.bill_type = 'Supply Only' THEN m.total_gen_consumption END AS supply_consumption,
+        -- Metered demand, on the utility's row. 0 means no reading, not no demand.
+        CASE WHEN m.utility_type = 'ELECTRIC' THEN NULLIF(m.max_demand, 0) END AS peak_kw,
         m.total_charges                                        AS cost,
         m.total_cdd                                            AS cdd,
         m.total_hdd                                            AS hdd
@@ -221,6 +226,46 @@ error_bills AS (
           AND biva.location_id IS NOT NULL
         LIMIT 1
     ) loc ON TRUE
+),
+account_rates AS (
+    -- The rate printed on each bill, one row per bill, service and location. The
+    -- same rate is spelled several ways ("SERVICE SCHEDULE G" and
+    -- "SERVICE-SCHEDULE G"), so rate has the punctuation evened out; rate_code is
+    -- as printed. Many are cut at about 32 characters, which nothing here can undo.
+    -- A supplier's row carries the supplier's name instead of a rate.
+    SELECT DISTINCT
+        bm.id                                                   AS bill_id,
+        br.statement_date                                       AS invoice_date,
+        date_trunc('month', br.statement_date)::date            AS invoice_month,
+        UPPER(bi.commodity)                                     AS utility,
+        bi.bill_type,
+        COALESCE(cvp.pretty_name, pvn.pretty_name, br.vendor_code) AS vendor,
+        biva.location_id,
+        l.name                                                  AS location_name,
+        br.client_account                                       AS account,
+        bi.meter_serial                                         AS meter,
+        NULLIF(BTRIM(UPPER(REGEXP_REPLACE(bi.rate_code::text, '[^A-Za-z0-9]+', ' ', 'g'))), '') AS rate,
+        NULLIF(BTRIM(bi.rate_code::text), '')                   AS rate_code
+    FROM bill_management_v2.bill_metas bm
+    JOIN bill_management_v2.bill_metas_bill_records x ON x.bill_meta_id = bm.id AND x.status = 'active'
+    JOIN bill_management_v2.bill_records br           ON br.id = x.bill_record_id
+    JOIN bill_management_v2.bill_items bi             ON bi.bill_record_id = br.id
+    LEFT JOIN bill_management_v2.bill_items_virtual_accounts biva ON biva.bill_item_id = bi.id
+    LEFT JOIN bill_management_v2.locations l          ON l.id = biva.location_id
+    LEFT JOIN (
+        SELECT p.code, MAX(p.vendor_id) AS vendor_id, MAX(NULLIF(BTRIM(p.pretty_name), '')) AS pretty_name
+        FROM bill_management_v2.providers_pretty_name p
+        GROUP BY p.code
+    ) pvn ON pvn.code = br.vendor_code
+    LEFT JOIN (
+        SELECT c.vendor_id, MAX(NULLIF(BTRIM(c.pretty_name), '')) AS pretty_name
+        FROM bill_management_v2.customers_vendors_pretty_name c
+        WHERE c.customer_id = {{ Number(this.params.cust) || 0 }}
+        GROUP BY c.vendor_id
+    ) cvp ON cvp.vendor_id = pvn.vendor_id
+    WHERE bm.customer_id = {{ Number(this.params.cust) || 0 }}
+      AND bm.deleted_at IS NULL
+      AND bm.customer_ready IS NOT NULL
 )
 SELECT * FROM (
 {{ this.params.sql || "SELECT 'no question' AS answer" }}
