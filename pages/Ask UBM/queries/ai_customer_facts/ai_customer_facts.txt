@@ -1,4 +1,6 @@
--- What the picked customer's data holds: the date range, location count,
+-- What the picked customer's data holds: the date range, the newest fully
+-- billed month (at least 80% of its accounts already have a later month; the
+-- months after it are still being billed), location count,
 -- utilities with their units, and the charge categories on its bills (last
 -- two years). Shown in the page header and given to the AI so it uses values
 -- that exist.
@@ -6,6 +8,16 @@ SELECT
     {{ Number(appsmith.store.aiCustomer) || 0 }}         AS cust,
     TO_CHAR(MIN(m.time_period::date), 'YYYY-MM')        AS first_month,
     TO_CHAR(MAX(m.time_period::date), 'YYYY-MM')        AS last_month,
+    (SELECT TO_CHAR(MAX(x.mon), 'YYYY-MM')
+     FROM (SELECT a.mon
+           FROM (SELECT DISTINCT u.time_period::date AS mon, u.location_id, u.client_account, u.utility_type,
+                        MAX(u.time_period::date) OVER (PARTITION BY u.location_id, u.client_account, u.utility_type) AS last_mon
+                 FROM bill_management_v2.reports_customer_monthly_usage u
+                 WHERE u.customer_id = {{ Number(appsmith.store.aiCustomer) || 0 }}
+                   AND u.bill_type IS DISTINCT FROM 'Supply Only') a
+           WHERE a.mon < date_trunc('month', CURRENT_DATE)
+           GROUP BY a.mon
+           HAVING COUNT(*) FILTER (WHERE a.last_mon > a.mon) >= 0.8 * COUNT(*)) x) AS last_full_month,
     COUNT(DISTINCT m.location_id)                       AS locations,
     STRING_AGG(DISTINCT m.utility_type, ', ')           AS utilities,
     STRING_AGG(DISTINCT m.utility_type || ' (' || COALESCE(m.total_consumption_uom, '?') || ')', ', ')

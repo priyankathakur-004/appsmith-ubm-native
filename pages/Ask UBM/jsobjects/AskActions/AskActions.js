@@ -518,7 +518,9 @@ export default {
 				rules: [
 					'Usage is prorated to calendar months.',
 					'Third-party supply: a Supply Only row shows 0 usage when the same location, utility and month has a delivery bill, so usage is counted once. Its cost is always counted.',
-					'Peak kW is the highest metered demand on the bills for the month; a blank means no reading.'
+					'Peak kW is the highest metered demand on the bills for the month; a blank means no reading.',
+					'A month counts as fully billed for an account once the account also has usage in an earlier and a later month.',
+					"A supplier's usage is marked unreliable when it is under 80% of the electricity delivered to the same account that month."
 				],
 				about: 'Monthly usage and cost, prorated to calendar months. One row per location + account + meter + utility + month. Use it for usage, total cost, peak demand, load factor, supply price, trends, per-square-foot and weather questions.',
 				cols: [
@@ -537,6 +539,8 @@ export default {
 					['consumption', 'numeric', "usage for the month, in consumption_unit, counted once: a Supply Only row shows 0 when the same location's delivery bill already carries that usage, but its cost is still in cost. So SUM(cost) / SUM(consumption) is the all-in rate"],
 					['consumption_unit', 'text', 'unit of consumption, e.g. kWh, therms, gallons'],
 					['supply_consumption', 'numeric', 'usage the supplier billed for, in consumption_unit; filled only on Supply Only rows. It is the same energy as consumption, so never add the two'],
+					['supply_usage_ok', 'boolean', "filled only on Supply Only rows: false when the supplier's bill shows far less usage than was delivered, so cost over supply_consumption would overstate the price"],
+					['full_month', 'boolean', 'true when the month is fully billed for this account; false for its first and newest months, which usually hold only part of the usage'],
 					['peak_kw', 'numeric', 'highest metered electric demand for the month in kW; empty when there is no reading (and on Supply Only rows)'],
 					['cost', 'numeric', 'total charges in US dollars'],
 					['cdd', 'numeric', 'cooling degree days for the month'],
@@ -545,11 +549,11 @@ export default {
 				notes: [
 					'Usage means SUM(consumption) grouped by utility and consumption_unit; cost, spend or "how much we paid" means SUM(cost).',
 					'A rate ($ per kWh, per therm, all-in rate) is a ratio of totals, ROUND(SUM(cost) / NULLIF(SUM(consumption), 0), 4) per utility and unit, never an average of row rates.',
-					"A rate by vendor is all-in only for Full Service bills: with third-party supply the supplier (Supply Only) has the supply cost and the delivery company (Distribution Only) only the delivery cost. For rates by vendor, group by vendor and bill_type too and return the cost and usage beside the rate; on Supply Only rows divide by supply_consumption, not consumption. An all-in rate across suppliers is by location, utility or overall.",
-					"Supply price (supply cost per kWh, what the supplier charges) is SUM(cost) / NULLIF(SUM(supply_consumption), 0) over rows with bill_type = 'Supply Only'. Full Service bills do not separate supply, so they have no supply price: leave them out and never use their all-in rate in its place.",
+					"A rate by vendor is all-in only for Full Service bills: with third-party supply the supplier (Supply Only) has the supply cost and the delivery company (Distribution Only) only the delivery cost. For rates by vendor, group by vendor and bill_type too and return the cost and usage beside the rate; on Supply Only rows divide by supply_consumption (supply_usage_ok rows only), not consumption. An all-in rate across suppliers is by location, utility or overall.",
+					"Supply price (supply cost per kWh, what the supplier charges) is SUM(cost) / NULLIF(SUM(supply_consumption), 0) over rows with bill_type = 'Supply Only' AND supply_usage_ok. Write it in two steps: WITH p AS (SELECT the groups, SUM(cost) FILTER (WHERE supply_usage_ok) AS supply_cost, SUM(supply_consumption) FILTER (WHERE supply_usage_ok) AS supply_kwh FROM monthly_usage WHERE bill_type = 'Supply Only' and the period and utility GROUP BY the groups), then SELECT from p WHERE supply_kwh > 0 the groups, both sums, the price and (SELECT COUNT(*) FROM p WHERE COALESCE(supply_kwh, 0) <= 0) AS no_reliable_price_count. Full Service bills do not separate supply, so they have no supply price: leave them out and never use their all-in rate in its place.",
 					'Total cost includes every utility on the bills (electric, gas, water, sewer, waste and any other); leave none out unless the question names utilities.',
 					'Electricity usage is energy (kWh); demand is peak_kw (kW). Give demand only when the question asks for demand, kW, peak or load factor. Demand is a peak: take MAX(peak_kw), never SUM or AVG across months, meters or bill types. A site can have several accounts, each with its own peak, so show demand per account (location_name and account) unless the question asks for site totals; a highest reading for a site is the highest of its accounts, not their sum.',
-					"Load factor is per account and month: SUM(consumption) / NULLIF(MAX(peak_kw) * 24 * days in the month, 0), as a percentage, with days in the month = EXTRACT(DAY FROM (month + INTERVAL '1 month' - INTERVAL '1 day')). Return the kWh and peak kW beside it. Leave out months with no peak_kw.",
+					"Load factor is per account and month: SUM(consumption) / NULLIF(MAX(peak_kw) * 24 * days in the month, 0), as a percentage, with days in the month = EXTRACT(DAY FROM (month + INTERVAL '1 month' - INTERVAL '1 day')). Return the kWh and peak kW beside it. Leave out months with no peak_kw and rows where full_month is false: part of a month's usage against a whole month's hours gives a falsely low load factor.",
 					'Degree days (cdd, hdd) describe a site and month, and every meter row repeats them: take one value per location and month (MAX), never a SUM across meters or accounts; across several sites, average those site values.',
 					'"Electricity" or "power" is UPPER(utility) = \'ELECTRIC\'; "gas" is UPPER(utility) = \'NATURALGAS\'. Site, building, facility, store or property means location; utility company, provider or supplier means vendor; delivery vs supply means bill_type.'
 				]
@@ -696,7 +700,8 @@ export default {
 					"The same rate name at two utilities is two different rates: always group by vendor and rate together.",
 					"Names are often cut at about 32 characters: match a rate the question names with a short distinctive part (rate ILIKE '%LARGE GENERAL SERVICE%'), not the whole name. Never merge or guess rates beyond that.",
 					'An account\'s current rate is the one on its newest bill: SELECT DISTINCT ON (account, utility, meter) ... ORDER BY account, utility, meter, invoice_date DESC, over rows where rate is filled. Count accounts with COUNT(DISTINCT account).',
-					'To put usage, cost or demand beside a rate, first reduce account_rates to one row per account, location_id and utility in a WITH step (the current rate) and join it to monthly_usage on all three. Never join the tables row by row: every bill would repeat the usage. Do not join on vendor, which is spelled differently in the two tables.'
+					'To put usage, cost or demand beside a rate, first reduce account_rates to one row per account, location_id and utility in a WITH step (the current rate) and join it to monthly_usage on all three. Never join the tables row by row: every bill would repeat the usage. Do not join on vendor, which is spelled differently in the two tables.',
+					'Cost per kWh by rate is the all-in rate: for the accounts on the rate, SUM(cost) / NULLIF(SUM(consumption), 0) over ALL their monthly_usage rows. Never filter monthly_usage by bill_type here: delivery and supply are separate rows of the same account, and consumption already counts the usage once. The rule about rates by vendor does not apply, because the cost is grouped by account, not by the vendor of each bill.'
 				]
 			}
 		};
@@ -713,6 +718,12 @@ export default {
 		const earlier = (history || []).length
 			? `Earlier questions in this chat (the new question may follow on from them):\n${history.map(h => '- ' + h).join('\n')}\n\n`
 			: '';
+		// Newest fully billed month, and the first of the 12 months ending there.
+		const full = /^\d{4}-\d{2}$/.test(f.last_full_month || '') ? f.last_full_month : '';
+		const yearStart = full ? new Date(Date.UTC(Number(full.slice(0, 4)), Number(full.slice(5)) - 12, 1)).toISOString().slice(0, 10) : '';
+		const fullRule = full
+			? `\nThe latest fully billed month is ${full}; later months are still being billed. "Latest month", "latest full month", "last month with data" and "current" usage or demand mean month = '${full}-01'. A question about a price or rate in dollars per unit that names no period covers month >= '${yearStart}' AND month <= '${full}-01'; a load factor question that names no period covers month = '${full}-01'.`
+			: '';
 		return `You write one PostgreSQL query that answers a question about one company's utility bills.
 
 There are exactly ${Object.keys(tables).length} tables, each already limited to this company:
@@ -720,7 +731,7 @@ There are exactly ${Object.keys(tables).length} tables, each already limited to 
 ${described}
 
 What this company's data holds: months ${f.first_month || '?'} to ${f.last_month || '?'}, ${f.locations || '?'} locations, utilities (with units): ${f.utility_units || 'unknown'}. Charge categories on its bills: ${f.charge_categories || 'unknown'}.
-Today is ${new Date().toISOString().slice(0, 10)}. "This year" and "last year" mean calendar years. "Last 12 months" means the 12 full months before the current month, leaving out the current, part-billed month. A fiscal year is taken as the calendar year unless the question says which month it starts.
+Today is ${new Date().toISOString().slice(0, 10)}. "This year" and "last year" mean calendar years. "Last 12 months" means the 12 full months before the current month, leaving out the current, part-billed month. A fiscal year is taken as the calendar year unless the question says which month it starts.${fullRule}
 The user is this company: "my", "our", "we" and "us" in the question mean this company's data.
 
 Rules:
@@ -770,6 +781,9 @@ Return a corrected query only.`;
 		const coverage = f.first_month && f.last_month
 			? `This company's monthly usage and cost data covers ${monthName(f.first_month)} to ${monthName(f.last_month)}. If the SQL reads monthly_usage and the period asked about starts before or ends after those months, say which months the figures actually cover (for example "your data runs to ${monthName(f.last_month)}, so this covers <first month asked> to ${monthName(f.last_month)}") instead of naming the whole period as if it were complete.`
 			: '';
+		const billing = f.last_full_month && f.last_full_month < f.last_month
+			? ` Months after ${monthName(f.last_full_month)} are still being billed: if the SQL reads monthly_usage and its usage or cost totals include any of them, say those months are not complete yet.`
+			: '';
 		// Demo data that stops months ago makes every account look stopped.
 		const ended = f.last_month ? new Date(String(f.last_month).slice(0, 7) + '-01T00:00:00Z') : null;
 		const stale = ended && !isNaN(ended) && (Date.now() - ended) / 864e5 > 183
@@ -780,7 +794,7 @@ Return a corrected query only.`;
 or
 {"answer": "...", "chart": {"type": "bar", "x": "column", "y": ["column"], "series": null, "title": "...", "y_label": "..."}, "method": {"filters": ["..."], "calculation": "..."}}
 
-answer: 1 to 3 short sentences answering the question, using only the result below. The user is the company the data belongs to: speak to them about their own data ("your cost", "your locations"), never "this customer" or "the company". State units and use $ for costs. Write months and dates in words, for example "February 2026" or "1 October 2025", never 2026-02. Do not invent numbers. If the result is empty, say no matching data was found. The result is shown to the user as a table and chart under your answer, so do not mention rows, queries, SQL or how much of the result you were given. If the SQL reads line_items, end with a short note that the figures cover bills with line-item detail, which may not include every bill. If the question asks about a fiscal year without saying which month it starts, say the figures use calendar years. If the result has a total_count column larger than the rows given, say how many there are in all and describe only what the rows show, not the whole set. ${coverage}${stale}
+answer: 1 to 3 short sentences answering the question, using only the result below. The user is the company the data belongs to: speak to them about their own data ("your cost", "your locations"), never "this customer" or "the company". State units and use $ for costs. Write months and dates in words, for example "February 2026" or "1 October 2025", never 2026-02. Do not invent numbers. If the result is empty, say no matching data was found. The result is shown to the user as a table and chart under your answer, so do not mention rows, queries, SQL or how much of the result you were given. If the SQL reads line_items, end with a short note that the figures cover bills with line-item detail, which may not include every bill. If the question asks about a fiscal year without saying which month it starts, say the figures use calendar years. If the result has a total_count column larger than the rows given, say how many there are in all and describe only what the rows show, not the whole set. If the answer is a price, a rate in dollars per unit or a load factor, say which months it covers. If the result has a no_reliable_price_count above 0, say that many were left out because their supplier bills do not show all the usage. ${coverage}${billing}${stale}
 
 chart: how to plot the result, or null when a chart adds nothing (one row, a single value, text answers).
 - Use only these result columns: ${cols}

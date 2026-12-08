@@ -13,9 +13,19 @@ WITH mu AS (
     -- twice; its cost always is, being a separate charge.
     SELECT m.*,
            bool_or(m.bill_type IS DISTINCT FROM 'Supply Only')
-               OVER (PARTITION BY m.location_id, m.utility_type, m.time_period) AS has_delivery
+               OVER (PARTITION BY m.location_id, m.utility_type, m.time_period) AS has_delivery,
+           -- A month is fully billed for an account once it also has a later month
+           -- (and an earlier one, as service can start mid-month). The newest month
+           -- is usually part-billed: Royal Farms on 8 Dec 2026 had 43% of a normal
+           -- November. Supplier rows are judged apart: their bills come later.
+           (m.time_period > MIN(m.time_period) OVER acct
+            AND m.time_period < MAX(m.time_period) OVER acct) AS full_month,
+           SUM(CASE WHEN m.bill_type = 'Supply Only' THEN m.total_gen_consumption END) OVER acct_month AS acct_supply,
+           SUM(CASE WHEN m.bill_type IS DISTINCT FROM 'Supply Only' THEN m.total_consumption END) OVER acct_month AS acct_delivery
     FROM bill_management_v2.reports_customer_monthly_usage m
     WHERE m.customer_id = {{ Number(this.params.cust) || 0 }}
+    WINDOW acct AS (PARTITION BY m.location_id, m.client_account, m.utility_type, (m.bill_type IS NOT DISTINCT FROM 'Supply Only')),
+           acct_month AS (PARTITION BY m.location_id, m.client_account, m.utility_type, m.time_period)
 ),
 monthly_usage AS (
     SELECT
@@ -40,6 +50,15 @@ monthly_usage AS (
         -- The kWh the supplier billed for, on its own row only: supply price is
         -- that row's cost over this. Never added to consumption (same kWh).
         CASE WHEN m.bill_type = 'Supply Only' THEN m.total_gen_consumption END AS supply_consumption,
+        -- False when the supplier's kWh is under 80% of the kWh delivered to the
+        -- account that month: the cost over it would overstate the price. Royal
+        -- Farms 420 has about a quarter of its kWh on the supplier's bills, which
+        -- made $0.10 look like $0.40.
+        CASE WHEN m.bill_type = 'Supply Only' THEN
+            COALESCE(m.acct_supply, 0) > 0
+            AND (m.utility_type <> 'ELECTRIC' OR m.acct_supply >= 0.8 * COALESCE(m.acct_delivery, 0))
+        END                                                    AS supply_usage_ok,
+        m.full_month,
         -- Metered demand, on the utility's row. 0 means no reading, not no demand.
         CASE WHEN m.utility_type = 'ELECTRIC' THEN NULLIF(m.max_demand, 0) END AS peak_kw,
         m.total_charges                                        AS cost,
