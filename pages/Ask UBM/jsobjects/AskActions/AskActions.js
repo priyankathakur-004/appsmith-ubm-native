@@ -313,6 +313,12 @@ export default {
 				throw new Error('The AI query (AI_API) is not set up on this page yet.');
 			}
 			await storeValue('aiBusy', 'Writing the query…', false);
+			// Asked right after a page load or customer switch, the facts may still be
+			// loading, and without them the AI gets no default period or billed-month
+			// rules. If they cannot be loaded, the question still goes ahead.
+			if (Number((appsmith.store.aiFacts || {}).cust) !== cust) {
+				try { await this.loadFacts(); } catch (e) { steps.push({ step: 'The customer details could not be loaded, so the default 12 months may not be applied.', error: this._short(e) }); }
+			}
 			let sql = this._cleanSql(await this._ai(this._sqlPrompt(q, history)));
 			// Kept on the reply even if running it fails, so a failure can be traced.
 			reply.sql = sql;
