@@ -748,6 +748,7 @@ Rules:
 - Pick the table that fits the question. Total cost, usage, peak demand, load factor and supply price come from monthly_usage; which rate or tariff an account is on comes from account_rates; breakdowns of a bill's charges come from line_items; late or missing bills come from late_bills; bill errors and validation problems come from bill_errors.
 - Compare text values case-insensitively (UPPER(col) = 'KWH'): units, utilities, names and categories vary in case and spelling.
 - A full name of a site, vendor or account in the question (Site 95, account A410603u731) is matched whole: UPPER(location_name) = UPPER('Site 95'), never ILIKE '%site 95%', which also finds Site 950. Use ILIKE '%...%' only for part of a name (ILIKE '%cherry creek%').
+- A site named by a number (store 331, location 331, site 95) may be stored as the whole phrase or as the number alone, so match both: UPPER(location_name) IN (UPPER('Store 331'), '331'). Never compare a site number to location_id, which is an internal id the user never sees.
 - Never add consumption or quantities across different utilities or units: group by the utility and unit whenever you sum them. Dollars can be added across utilities.
 - For anything per square foot, use only sites with square_feet of at least 500 (smaller values are placeholders), and return how many sites were left out in a separate column.
 - Filter dates with ranges, e.g. invoice_date >= '2025-01-01' AND invoice_date < '2026-01-01', never EXTRACT or a cast on the column inside WHERE; it keeps the query fast on large customers.
