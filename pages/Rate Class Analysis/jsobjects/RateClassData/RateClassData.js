@@ -338,10 +338,16 @@ export default {
 
 	// Run one account. Shares the whole pipeline with the all-accounts run so the
 	// two can never produce different numbers for the same account.
-	async runOneAccount() {
-		const key = (typeof Lst_RC_results !== "undefined" && Lst_RC_results.model)
-			? Lst_RC_results.model.runKey : null;
-		if (!key) { showAlert("Pick an account to run", "warning"); return; }
+	async runOneAccount(runKey) {
+		// The key comes with the Run click; the widget model is only a fallback, as
+		// Appsmith can reset it between the click and this call.
+		const key = runKey || ((typeof Lst_RC_results !== "undefined" && Lst_RC_results.model)
+			? Lst_RC_results.model.runKey : null);
+		if (!key) {
+			showAlert("Pick an account to run", "warning");
+			await storeValue("rc_status", "No account was passed to Run. Please click Run again.");
+			return;
+		}
 		return RateClassData.runCustomerAnalysis(String(key));
 	},
 
