@@ -12,6 +12,7 @@ answers.
 | [bill-charges.md](bill-charges.md) | Kinds of charge on bills: supply, delivery, demand, taxes, fees, late fees | `line_items` |
 | [late-bills.md](late-bills.md) | Bills expected but not yet received | `late_bills` |
 | [bill-errors.md](bill-errors.md) | Validation errors UBM raised on bills | `bill_errors`, `error_bills` |
+| [rate-options.md](rate-options.md) | What other utility rates would cost, from Rate Class Analysis runs | `rate_options` |
 
 ## How the notes are used
 

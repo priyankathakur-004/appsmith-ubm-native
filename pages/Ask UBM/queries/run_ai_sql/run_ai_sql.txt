@@ -285,6 +285,21 @@ account_rates AS (
     WHERE bm.customer_id = {{ Number(this.params.cust) || 0 }}
       AND bm.deleted_at IS NULL
       AND bm.customer_ready IS NOT NULL
+),
+rate_options AS (
+    -- What each account would have cost on other utility rates, kept by Rate
+    -- Class Analysis runs in the app database (ubm_app.rate_options). The page
+    -- loads the customer's rows and passes them in as JSON only when the query
+    -- reads this table; otherwise it is empty.
+    SELECT r.*
+    FROM jsonb_to_recordset('{{ this.params.rates || "[]" }}'::jsonb) AS r(
+        location_name text, account text, account_key text, vendor text, bill_types text,
+        has_supply boolean, period_from date, period_to date, months int, annual_kwh numeric,
+        peak_kw numeric, billed_cost numeric, run_status text, demand_suspect boolean,
+        utility text, tariff_code text, tariff_name text, is_tou boolean, is_estimate boolean,
+        modeled_cost numeric, modeled_energy numeric, modeled_demand numeric, modeled_other numeric,
+        saving numeric, saving_pct numeric, rate_rank int, is_best boolean,
+        is_standard_offer boolean, priced_at date)
 )
 SELECT * FROM (
 {{ this.params.sql || "SELECT 'no question' AS answer" }}

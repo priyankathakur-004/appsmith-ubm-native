@@ -714,6 +714,10 @@ export default {
 			await storeValue("rc_accounts", acctIndex, false);
 			await storeValue("rc_single_account", onlyKey ? String(onlyKey) : "", false);
 
+			// Ask UBM answers rate-saving questions from the prices kept here.
+			await storeValue("rc_progress", "Keeping the rate prices for Ask UBM…");
+			await RateClassData._saveRateOptions(customerId, analysed, portfolio);
+
 			// On a single-account run the rate list is the point of the screen, so it
 			// also goes where the Rates tab reads from.
 			if (onlyKey && analysed.length && analysed[0]) {
@@ -737,6 +741,62 @@ export default {
 		} finally {
 			await storeValue("rc_loading", false);
 			await storeValue("rc_progress", "");
+		}
+	},
+
+	// Keep each priced account's comparable rates in ubm_app.rate_options, where
+	// Ask UBM reads them. Per account: the 10 cheapest comparable rates plus the
+	// utility's standard offer, enough for "which rate is cheaper" and "what would
+	// rate X cost" without storing every rider and errored schedule. An account
+	// that could not be priced this time keeps its earlier prices, so a dropped
+	// Arcadia call never wipes a good result. A failure here only warns: the run
+	// on screen is still complete.
+	async _saveRateOptions(customerId, analysed, portfolio) {
+		const keep = 10;
+		const num = (v, d) => (v == null || !isFinite(Number(v))) ? null : Number(Number(v).toFixed(d));
+		const statusById = {};
+		(portfolio || []).forEach(r => { statusById[String(r.location_id)] = r.status || ""; });
+		const accounts = [];
+		for (const a of (analysed || [])) {
+			if (!a || !a.out || a.out.error) continue;
+			const sp = a.spec;
+			const ok = (a.out.ranked || []).filter(r => r.rank != null && r.modeledAnnualCost != null && r.masterTariffId != null);
+			const picked = ok.slice(0, keep);
+			const std = ok.find(r => r.isUtilityDefaultPick);
+			if (std && picked.indexOf(std) < 0) picked.push(std);
+			if (!picked.length) continue;
+			const meta = a.out.meta || {};
+			accounts.push({ key: String(sp.id), rows: picked.map(r => ({
+				account_key: String(sp.id), master_tariff_id: Number(r.masterTariffId),
+				account: sp.acctCode || "", location_name: sp.site || "", vendor: sp.vendor || "",
+				bill_types: sp.billTypes || "", has_supply: !!sp.hasSupply,
+				period_from: /^\d{4}-\d{2}$/.test(sp.periodFrom || "") ? sp.periodFrom + "-01" : null,
+				period_to: /^\d{4}-\d{2}$/.test(sp.periodTo || "") ? sp.periodTo + "-01" : null,
+				months: Number(sp.monthCount) || null, annual_kwh: num(sp.annualKwh, 0), peak_kw: num(sp.peakKw, 2),
+				billed_cost: num(sp.actualAnnual, 2), run_status: statusById[String(sp.id)] || "",
+				demand_suspect: !!meta.demandSuspect, utility: r.lseName || "", tariff_code: r.tariffCode || "",
+				tariff_name: r.tariffName || "", is_tou: !!r.isTOU, is_estimate: !!(r.isTOU || r.isRTP),
+				modeled_cost: num(r.modeledAnnualCost, 2), modeled_energy: num(r.modeledEnergy, 2),
+				modeled_demand: num(r.modeledDemand, 2), modeled_other: num(r.modeledOther, 2),
+				saving: num(r.annualSavings, 2), saving_pct: num(r.savingsPct, 1), rate_rank: r.rank,
+				is_best: !!r.isBest, is_standard_offer: !!r.isUtilityDefaultPick
+			})) });
+		}
+		if (!accounts.length) return;
+		try {
+			// A few accounts per call keeps each request small.
+			for (let i = 0; i < accounts.length; i += 15) {
+				const part = accounts.slice(i, i + 15);
+				const payload = JSON.stringify({ cust: Number(customerId), by: appsmith.user.email || "unknown",
+					keys: part.map(x => x.key), rows: [].concat(...part.map(x => x.rows)) });
+				// The query receives this inside a quoted SQL literal.
+				await RC_saveRateOptions.run({ payload: payload.split("'").join("''") });
+			}
+		} catch (e) {
+			const m = String((e && e.message) || e);
+			showAlert(/rate_options.* does not exist|schema "ubm_app" does not exist/i.test(m)
+				? "The rate prices were not kept for Ask UBM: the rate_options table is not set up yet in UBM_Appsmith_DB."
+				: "The rate prices were not kept for Ask UBM: " + m.slice(0, 200), "warning");
 		}
 	},
 

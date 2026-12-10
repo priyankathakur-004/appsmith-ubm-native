@@ -350,7 +350,15 @@ export default {
 			if (!src.key || !src.sql) continue;
 			try {
 				this._checkAskSql(src.sql);
-				const rows = await ask_rows.run({ sql: src.sql, cust });
+				// rate_options lives in the app database, so the customer's saved rate
+				// prices are passed in when the chart reads it (as on the Ask UBM page).
+				let rates = '[]';
+				if (/\brate_options\b/.test(src.sql.toLowerCase().replace(/'(?:[^']|'')*'/g, "''"))) {
+					const got = await ask_rate_options.run({ cust });
+					const v = ((Array.isArray(got) ? got : [])[0] || {}).rates;
+					rates = typeof v === 'string' ? v : JSON.stringify(v || []);
+				}
+				const rows = await ask_rows.run({ sql: src.sql, cust, rates: rates.split("'").join("''") });
 				src.rows = Array.isArray(rows) ? rows : [];
 				if (!src.rows.length) failed.push('"' + (src.title || src.question) + '" has no data now');
 			} catch (e) {
@@ -432,7 +440,7 @@ export default {
 	// Table and column names of the Ask UBM page's AI tables (its _tables), for
 	// the check above.
 	_askTables() {
-		return {"monthly_usage":["month","utility","bill_type","location_id","location_name","city","state","building_type","square_feet","account","meter","vendor","consumption","consumption_unit","supply_consumption","supply_usage_ok","full_month","peak_kw","cost","cdd","hdd"],"line_items":["bill_id","invoice_date","invoice_month","utility","vendor","location_id","location_name","account","category","charge_code","description","quantity","unit","charge"],"late_bills":["billing_account","service_account","meter","utility","vendor","location_id","location_name","building_type","account_status","last_bill_date","last_bill_type","last_due_date","days_of_service","expected_bill_date","days_late","is_late"],"bill_errors":["error_id","code","error_name","category","severity","stage","status","raised_at","bill_ref","invoice_date","vendor","account","utility","meter","message"],"error_bills":["bill_ref","bill_id","location_id","location_name"],"account_rates":["bill_id","invoice_date","invoice_month","utility","bill_type","vendor","location_id","location_name","account","meter","rate","rate_code"]};
+		return {"monthly_usage":["month","utility","bill_type","location_id","location_name","city","state","building_type","square_feet","account","meter","vendor","consumption","consumption_unit","supply_consumption","supply_usage_ok","full_month","peak_kw","cost","cdd","hdd"],"line_items":["bill_id","invoice_date","invoice_month","utility","vendor","location_id","location_name","account","category","charge_code","description","quantity","unit","charge"],"late_bills":["billing_account","service_account","meter","utility","vendor","location_id","location_name","building_type","account_status","last_bill_date","last_bill_type","last_due_date","days_of_service","expected_bill_date","days_late","is_late"],"bill_errors":["error_id","code","error_name","category","severity","stage","status","raised_at","bill_ref","invoice_date","vendor","account","utility","meter","message"],"error_bills":["bill_ref","bill_id","location_id","location_name"],"account_rates":["bill_id","invoice_date","invoice_month","utility","bill_type","vendor","location_id","location_name","account","meter","rate","rate_code"],"rate_options":["location_name","account","account_key","vendor","bill_types","has_supply","period_from","period_to","months","annual_kwh","peak_kw","billed_cost","run_status","demand_suspect","utility","tariff_code","tariff_name","is_tou","is_estimate","modeled_cost","modeled_energy","modeled_demand","modeled_other","saving","saving_pct","rate_rank","is_best","is_standard_offer","priced_at"]};
 	},
 
 	// ---- helpers ----------------------------------------------------------------

@@ -1,0 +1,18 @@
+-- The rate prices kept from Rate Class Analysis runs for one customer, as one
+-- JSON array. Ask UBM passes it to its query, which runs on the UBM database,
+-- as the rate_options table; that keeps the AI's SQL off this database.
+SELECT COALESCE(json_agg(json_build_object(
+           'location_name', o.location_name, 'account', o.account, 'account_key', o.account_key,
+           'vendor', o.vendor, 'bill_types', o.bill_types, 'has_supply', o.has_supply,
+           'period_from', o.period_from, 'period_to', o.period_to, 'months', o.months,
+           'annual_kwh', o.annual_kwh, 'peak_kw', o.peak_kw, 'billed_cost', o.billed_cost,
+           'run_status', o.run_status, 'demand_suspect', o.demand_suspect,
+           'utility', o.utility, 'tariff_code', o.tariff_code, 'tariff_name', o.tariff_name,
+           'is_tou', o.is_tou, 'is_estimate', o.is_estimate, 'modeled_cost', o.modeled_cost,
+           'modeled_energy', o.modeled_energy, 'modeled_demand', o.modeled_demand,
+           'modeled_other', o.modeled_other, 'saving', o.saving, 'saving_pct', o.saving_pct,
+           'rate_rank', o.rate_rank, 'is_best', o.is_best, 'is_standard_offer', o.is_standard_offer,
+           'priced_at', o.priced_at::date)
+       ORDER BY o.location_name, o.account_key, o.rate_rank), '[]'::json) AS rates
+FROM ubm_app.rate_options o
+WHERE o.customer_id = {{ Number(this.params.cust) || 0 }};

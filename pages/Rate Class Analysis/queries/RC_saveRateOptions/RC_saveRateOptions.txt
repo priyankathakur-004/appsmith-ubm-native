@@ -1,0 +1,75 @@
+-- Keep the rate prices from a Rate Class Analysis run, so Ask UBM can answer
+-- "which rate would be cheaper" from them. One row per account and priced
+-- rate. Prepared statements are off, so the values arrive as one JSON literal
+-- whose single quotes the page has already doubled. For every account in keys,
+-- the rates this run priced are added or replaced and any older rate it no
+-- longer prices is removed; accounts not in keys keep their earlier prices.
+WITH input AS (
+    SELECT '{{ this.params.payload || "{}" }}'::jsonb AS p
+),
+keys AS (
+    SELECT (i.p ->> 'cust')::int AS customer_id, k.account_key
+    FROM input i
+    CROSS JOIN LATERAL jsonb_array_elements_text(i.p -> 'keys') AS k(account_key)
+    WHERE COALESCE((i.p ->> 'cust')::int, 0) > 0
+),
+typed AS (
+    SELECT (i.p ->> 'cust')::int AS customer_id, i.p ->> 'by' AS who, x.*
+    FROM input i
+    CROSS JOIN LATERAL jsonb_to_recordset(i.p -> 'rows') AS x(
+        account_key text, master_tariff_id bigint, account text, location_name text,
+        vendor text, bill_types text, has_supply boolean, period_from date, period_to date,
+        months int, annual_kwh numeric, peak_kw numeric, billed_cost numeric,
+        run_status text, demand_suspect boolean, utility text, tariff_code text,
+        tariff_name text, is_tou boolean, is_estimate boolean, modeled_cost numeric,
+        modeled_energy numeric, modeled_demand numeric, modeled_other numeric,
+        saving numeric, saving_pct numeric, rate_rank int, is_best boolean,
+        is_standard_offer boolean)
+    WHERE COALESCE((i.p ->> 'cust')::int, 0) > 0
+      AND x.account_key IN (SELECT account_key FROM keys)
+      AND x.master_tariff_id IS NOT NULL
+),
+removed AS (
+    DELETE FROM ubm_app.rate_options o
+    USING keys k
+    WHERE o.customer_id = k.customer_id
+      AND o.account_key = k.account_key
+      AND NOT EXISTS (SELECT 1 FROM typed t
+                      WHERE t.account_key = o.account_key
+                        AND t.master_tariff_id = o.master_tariff_id)
+    RETURNING 1
+),
+saved AS (
+    INSERT INTO ubm_app.rate_options
+        (customer_id, account_key, master_tariff_id, account, location_name, vendor,
+         bill_types, has_supply, period_from, period_to, months, annual_kwh, peak_kw,
+         billed_cost, run_status, demand_suspect, utility, tariff_code, tariff_name,
+         is_tou, is_estimate, modeled_cost, modeled_energy, modeled_demand, modeled_other,
+         saving, saving_pct, rate_rank, is_best, is_standard_offer, priced_at, priced_by)
+    SELECT customer_id, account_key, master_tariff_id, account, location_name, vendor,
+           bill_types, has_supply, period_from, period_to, months, annual_kwh, peak_kw,
+           billed_cost, run_status, demand_suspect, utility, tariff_code, tariff_name,
+           is_tou, is_estimate, modeled_cost, modeled_energy, modeled_demand, modeled_other,
+           saving, saving_pct, rate_rank, is_best, is_standard_offer, now(), who
+    FROM typed
+    ON CONFLICT (customer_id, account_key, master_tariff_id) DO UPDATE SET
+        account = EXCLUDED.account, location_name = EXCLUDED.location_name,
+        vendor = EXCLUDED.vendor, bill_types = EXCLUDED.bill_types,
+        has_supply = EXCLUDED.has_supply, period_from = EXCLUDED.period_from,
+        period_to = EXCLUDED.period_to, months = EXCLUDED.months,
+        annual_kwh = EXCLUDED.annual_kwh, peak_kw = EXCLUDED.peak_kw,
+        billed_cost = EXCLUDED.billed_cost, run_status = EXCLUDED.run_status,
+        demand_suspect = EXCLUDED.demand_suspect, utility = EXCLUDED.utility,
+        tariff_code = EXCLUDED.tariff_code, tariff_name = EXCLUDED.tariff_name,
+        is_tou = EXCLUDED.is_tou, is_estimate = EXCLUDED.is_estimate,
+        modeled_cost = EXCLUDED.modeled_cost, modeled_energy = EXCLUDED.modeled_energy,
+        modeled_demand = EXCLUDED.modeled_demand, modeled_other = EXCLUDED.modeled_other,
+        saving = EXCLUDED.saving, saving_pct = EXCLUDED.saving_pct,
+        rate_rank = EXCLUDED.rate_rank, is_best = EXCLUDED.is_best,
+        is_standard_offer = EXCLUDED.is_standard_offer,
+        priced_at = now(), priced_by = EXCLUDED.priced_by
+    RETURNING 1
+)
+SELECT
+    (SELECT COUNT(*) FROM saved)   AS saved,
+    (SELECT COUNT(*) FROM removed) AS removed;

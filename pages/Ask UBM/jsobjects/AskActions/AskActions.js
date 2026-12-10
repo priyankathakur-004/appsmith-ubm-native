@@ -186,7 +186,7 @@ export default {
 			try {
 				// Saved SQL comes from a shared table, so it is checked again before it runs.
 				this._checkSql(x.sql);
-				const rows = await run_ai_sql.run({ sql: x.sql, cust });
+				const rows = await this._runSql(x.sql, cust);
 				const r = Array.isArray(rows) ? rows : [];
 				data[x.id] = { rows: r.slice(0, this.maxShownRows), columns: r.length ? Object.keys(r[0]) : [], rowCount: r.length, refreshedAt: new Date().toISOString() };
 			} catch (e) {
@@ -254,7 +254,7 @@ export default {
 		await put({ loading: true });
 		try {
 			this._checkSql(h.sql);
-			const rows = await run_ai_sql.run({ sql: h.sql, cust });
+			const rows = await this._runSql(h.sql, cust);
 			const r = Array.isArray(rows) ? rows : [];
 			await put({ rows: r.slice(0, this.maxShownRows), columns: r.length ? Object.keys(r[0]) : [], rowCount: r.length, refreshedAt: new Date().toISOString() });
 		} catch (e) {
@@ -326,7 +326,7 @@ export default {
 			try {
 				this._checkSql(sql);
 				await storeValue('aiBusy', 'Running it on the data…', false);
-				rows = await run_ai_sql.run({ sql, cust });
+				rows = await this._runSql(sql, cust);
 			} catch (first) {
 				// A timeout is the data's size, not a mistake the AI can fix: re-running
 				// a rewrite only doubles the wait.
@@ -338,7 +338,7 @@ export default {
 				steps.push({ step: 'rewritten', sql });
 				this._checkSql(sql);
 				await storeValue('aiBusy', 'Running it on the data…', false);
-				rows = await run_ai_sql.run({ sql, cust });
+				rows = await this._runSql(sql, cust);
 			}
 			rows = Array.isArray(rows) ? rows : [];
 			// No rows usually means a filter value that does not exist (a unit or name
@@ -352,7 +352,7 @@ export default {
 					if (retry && retry !== sql) {
 						this._checkSql(retry);
 						await storeValue('aiBusy', 'Running it on the data…', false);
-						const again = await run_ai_sql.run({ sql: retry, cust });
+						const again = await this._runSql(retry, cust);
 						const used = Array.isArray(again) && again.length > 0;
 						steps.push({ step: 'rechecked', sql: retry, rows: used ? again.length : 0, used });
 						if (used) { rows = again; sql = retry; }
@@ -368,7 +368,7 @@ export default {
 			if (rows.length === 1 && /not available/i.test(String(rows[0].answer || ''))) {
 				// The AI's "cannot answer" row: say so plainly, with no table or summary.
 				status = 'not_available';
-				reply.text = "That isn't in the data I can see. I can answer questions about your monthly usage and cost, the charges on your bills (including late fees), late bills and bill errors, by location, vendor, utility, account or meter.";
+				reply.text = "That isn't in the data I can see. I can answer questions about your monthly usage and cost, the charges on your bills (including late fees), the rate each account is on and what other rates would cost, late bills and bill errors, by location, vendor, utility, account or meter.";
 			} else {
 				if (!rows.length) status = 'no_data';
 				reply.rowCount = rows.length;
@@ -686,7 +686,7 @@ export default {
 					"Long rate names are cut short on many bills, so one rate can still appear under two names.",
 					"Suppliers' bills carry the supplier's name, not a rate."
 				],
-				about: "The utility rate (rate class, tariff, schedule) printed on each bill. One row per bill + service + location. Use it for which rate an account is on, how many accounts are on each rate, and accounts whose rate changed. It has no usage, cost or tariff prices: it cannot say what a rate charges or whether another would be cheaper.",
+				about: "The utility rate (rate class, tariff, schedule) printed on each bill. One row per bill + service + location. Use it for which rate an account is on, how many accounts are on each rate, and accounts whose rate changed. It has no usage, cost or tariff prices: what another rate would cost comes from rate_options.",
 				cols: [
 					['bill_id', 'integer', 'UBM bill id'],
 					['invoice_date', 'timestamp', 'bill statement date (midnight)'],
@@ -708,6 +708,54 @@ export default {
 					'An account\'s current rate is the one on its newest bill: SELECT DISTINCT ON (account, location_id, utility) ... ORDER BY account, location_id, utility, invoice_date DESC, rate, over rows where rate is filled. Never add meter to it unless the question asks about meters: an account with two meters would be counted and its usage added twice. Count accounts with COUNT(DISTINCT account).',
 					'To put usage, cost or demand beside a rate, first reduce account_rates to one row per account, location_id and utility in a WITH step (the current rate) and join it to monthly_usage on all three, without meter. Never join the tables row by row: every bill would repeat the usage. Do not join on vendor, which is spelled differently in the two tables.',
 					'Cost per kWh by rate is the all-in rate: for the accounts on the rate, SUM(cost) / NULLIF(SUM(consumption), 0) over ALL their monthly_usage rows. Never filter monthly_usage by bill_type here: delivery and supply are separate rows of the same account, and consumption already counts the usage once. The rule about rates by vendor does not apply, because the cost is grouped by account, not by the vendor of each bill.'
+				]
+			},
+			rate_options: {
+				label: 'Rate prices from Rate Class Analysis',
+				source: ['ubm_app.rate_options (saved by each Rate Class Analysis run, priced with Arcadia tariffs)'],
+				rules: [
+					"Each account's own billed months (up to 12) are priced on every rate its utility publishes, using the account's monthly kWh and peak kW.",
+					'Per account it keeps the 10 cheapest rates that can be compared with the bill, plus the utility\'s standard offer.',
+					'Only accounts that have been run on the Rate Class Analysis page are included, priced as of that run.'
+				],
+				about: "What each electric account would have cost on other utility rates (tariffs), from Arcadia tariff prices worked out on the Rate Class Analysis page. One row per account + rate. Use it for which rate would be cheaper, savings from switching rate, and what an account would pay on a named rate. Only accounts run on that page are here.",
+				cols: [
+					['location_name', 'text', 'site name, as in monthly_usage'],
+					['account', 'text', 'utility account number as printed'],
+					['account_key', 'text', 'the account number with only its digits; join to other tables on REGEXP_REPLACE(account, \'[^0-9]\', \'\', \'g\') = account_key'],
+					['vendor', 'text', 'utility that bills the account'],
+					['bill_types', 'text', 'bill types the account has, e.g. Distribution Only, Supply Only'],
+					['has_supply', 'boolean', 'true when a supplier bills the energy separately'],
+					['period_from', 'date', 'first billed month priced'],
+					['period_to', 'date', 'last billed month priced'],
+					['months', 'integer', 'number of billed months priced'],
+					['annual_kwh', 'numeric', 'kWh over those months'],
+					['peak_kw', 'numeric', 'highest monthly kW over those months'],
+					['billed_cost', 'numeric', 'what the account was actually billed over those months, $'],
+					['run_status', 'text', 'result for the account: OK, No saving, Utility supply, Demand data unreliable or No comparable rate'],
+					['demand_suspect', 'boolean', 'true when kW readings are missing or implausible, so demand charges and savings are unreliable'],
+					['utility', 'text', 'utility that publishes the rate'],
+					['tariff_code', 'text', 'rate code, e.g. GL'],
+					['tariff_name', 'text', 'rate name, e.g. General Service - Large'],
+					['is_tou', 'boolean', 'time-of-use rate'],
+					['is_estimate', 'boolean', 'time-of-use or hourly rate priced on a standard daily profile, so an estimate'],
+					['modeled_cost', 'numeric', 'what the same months would have cost on this rate, $'],
+					['modeled_energy', 'numeric', 'the energy (kWh) part of modeled_cost, $'],
+					['modeled_demand', 'numeric', 'the demand (kW) part of modeled_cost, $'],
+					['modeled_other', 'numeric', 'fixed and other charges in modeled_cost, $'],
+					['saving', 'numeric', 'billed_cost - modeled_cost, $; positive means the rate is cheaper'],
+					['saving_pct', 'numeric', 'saving as a % of billed_cost'],
+					['rate_rank', 'integer', '1 = the cheapest rate for the account'],
+					['is_best', 'boolean', 'the recommended rate: cheapest, cheaper than the bill, and demand data reliable'],
+					['is_standard_offer', 'boolean', "the utility's standard rate for the account, the usual comparison basis"],
+					['priced_at', 'date', 'when the prices were worked out']
+				],
+				notes: [
+					'The cheapest rate for an account is rate_rank = 1; the recommended switch is is_best. Never add savings of different rates of one account: an account can only be on one rate.',
+					"A portfolio saving adds one rate per account (its is_best row), and leaves out accounts where demand_suspect is true.",
+					'Match a rate the question names on tariff_code or tariff_name with ILIKE, e.g. tariff_name ILIKE \'%large%\' or UPPER(tariff_code) = \'GL\'.',
+					'To show the rate an account is on now beside these prices, reduce account_rates to the current rate (see its rules) and join on REGEXP_REPLACE(account_rates.account, \'[^0-9]\', \'\', \'g\') = rate_options.account_key; usage, cost and demand already sit on rate_options, so it rarely needs monthly_usage.',
+					'Always return billed_cost, modeled_cost and saving with tariff_name, and is_estimate when a time-of-use rate is shown.'
 				]
 			}
 		};
@@ -745,7 +793,7 @@ The user is this company: "my", "our", "we" and "us" in the question mean this c
 Rules:
 - Return only the SQL, with no explanation and no markdown.
 - One statement: SELECT, or WITH ... SELECT. Read only the tables above; they can be joined on location_id (bill_errors to error_bills on bill_ref; account_rates to monthly_usage on account, location_id and utility, after reducing it to one row per account). No semicolon, no comments.
-- Pick the table that fits the question. Total cost, usage, peak demand, load factor and supply price come from monthly_usage; which rate or tariff an account is on comes from account_rates; breakdowns of a bill's charges come from line_items; late or missing bills come from late_bills; bill errors and validation problems come from bill_errors.
+- Pick the table that fits the question. Total cost, usage, peak demand, load factor and supply price come from monthly_usage; which rate or tariff an account is on comes from account_rates; what another rate would cost, and savings from switching rate, come from rate_options; breakdowns of a bill's charges come from line_items; late or missing bills come from late_bills; bill errors and validation problems come from bill_errors.
 - Compare text values case-insensitively (UPPER(col) = 'KWH'): units, utilities, names and categories vary in case and spelling.
 - A full name of a site, vendor or account in the question (Site 95, account A410603u731) is matched whole: UPPER(location_name) = UPPER('Site 95'), never ILIKE '%site 95%', which also finds Site 950. Use ILIKE '%...%' only for part of a name (ILIKE '%cherry creek%').
 - A site named by a number (store 331, location 331, site 95) may be stored as the whole phrase or as the number alone, so match both: UPPER(location_name) IN (UPPER('Store 331'), '331'). Never compare a site number to location_id, which is an internal id the user never sees.
@@ -803,7 +851,7 @@ Return a corrected query only.`;
 or
 {"answer": "...", "chart": {"type": "bar", "x": "column", "y": ["column"], "series": null, "title": "...", "y_label": "..."}, "method": {"filters": ["..."], "calculation": "..."}}
 
-answer: 1 to 3 short sentences answering the question, using only the result below. The user is the company the data belongs to: speak to them about their own data ("your cost", "your locations"), never "this customer" or "the company". State units and use $ for costs. Write months and dates in words, for example "February 2026" or "1 October 2025", never 2026-02. Do not invent numbers. If the result is empty, say no matching data was found. The result is shown to the user as a table and chart under your answer, so do not mention rows, queries, SQL or how much of the result you were given. If the SQL reads line_items, end with a short note that the figures cover bills with line-item detail, which may not include every bill. If the question asks about a fiscal year without saying which month it starts, say the figures use calendar years. If the result has a total_count column larger than the rows given, say how many there are in all and describe only what the rows show, not the whole set. If the answer is a price, a rate in dollars per unit or a load factor, say which months it covers. If the result has a no_reliable_price_count above 0, say that many were left out because their supplier bills do not show all the usage. ${coverage}${billing}${stale}
+answer: 1 to 3 short sentences answering the question, using only the result below. The user is the company the data belongs to: speak to them about their own data ("your cost", "your locations"), never "this customer" or "the company". State units and use $ for costs. Write months and dates in words, for example "February 2026" or "1 October 2025", never 2026-02. Do not invent numbers. If the result is empty, say no matching data was found. The result is shown to the user as a table and chart under your answer, so do not mention rows, queries, SQL or how much of the result you were given. If the SQL reads line_items, end with a short note that the figures cover bills with line-item detail, which may not include every bill. If the question asks about a fiscal year without saying which month it starts, say the figures use calendar years. If the result has a total_count column larger than the rows given, say how many there are in all and describe only what the rows show, not the whole set. If the answer is a price, a rate in dollars per unit or a load factor, say which months it covers. If the result has a no_reliable_price_count above 0, say that many were left out because their supplier bills do not show all the usage. If the SQL reads rate_options: the costs are for the billed months priced (say which months), a time-of-use rate (is_estimate true) is an estimate, and if the result is empty say that no rate prices have been worked out for these accounts yet and that running them on the Rate Class Analysis page adds them. ${coverage}${billing}${stale}
 
 chart: how to plot the result, or null when a chart adds nothing (one row, a single value, text answers).
 - Use only these result columns: ${cols}
@@ -900,6 +948,21 @@ Result (${rows.length} rows${rows.length > 100 ? ', first 100 given here' : ''})
 		const m = s.match(/[(\s]*\b(with|select)\b/i);
 		if (m && m.index > 0) s = s.slice(m.index);
 		return s.replace(/;\s*$/, '').trim();
+	},
+
+	// Runs a checked query. rate_options lives in the app database, not the UBM
+	// one the query runs on, so when the query reads it the customer's saved
+	// rate prices are loaded and passed in as JSON (single quotes doubled, as the
+	// query places them inside a quoted literal).
+	async _runSql(sql, cust) {
+		const bare = String(sql || '').toLowerCase().replace(/'(?:[^']|'')*'/g, "''");
+		let rates = '[]';
+		if (/\brate_options\b/.test(bare)) {
+			const got = await ai_rate_options.run({ cust });
+			const v = ((Array.isArray(got) ? got : [])[0] || {}).rates;
+			rates = typeof v === 'string' ? v : JSON.stringify(v || []);
+		}
+		return run_ai_sql.run({ sql, cust, rates: rates.split("'").join("''") });
 	},
 
 	// The guard for AI-written SQL. The database login is read-only and the
