@@ -242,7 +242,7 @@ export default {
 		await storeValue("rc_progress", "Loading accounts…");
 		await storeValue("rc_inventory", [], false);
 		try {
-			const raw = await RC_CustomerUsage.run();
+			const raw = await RateClassData._usageRows();
 			const rows = Array.isArray(raw) ? raw : [];
 			// The account list is still worth showing without the entered figures, so
 			// this says they are missing and carries on. A run does not: see there.
@@ -377,7 +377,7 @@ export default {
 
 		try {
 			// --- 1. One query for every account, 24 months ---
-			const raw = await RC_CustomerUsage.run();
+			const raw = await RateClassData._usageRows();
 			const rows = Array.isArray(raw) ? raw : [];
 			if (!rows.length) {
 				const msg = "No ELECTRIC usage is recorded for this customer in the last 24 months, so there is nothing to price.";
@@ -742,6 +742,22 @@ export default {
 			await storeValue("rc_loading", false);
 			await storeValue("rc_progress", "");
 		}
+	},
+
+	// The usage query sends its rows compactly (the column names once, each row
+	// as a list of values) to stay under Appsmith's 5 MB response limit; this
+	// turns them back into named rows, as everything else here expects.
+	async _usageRows() {
+		const res = await RC_CustomerUsage.run();
+		const first = (Array.isArray(res) ? res : [])[0] || {};
+		const parse = v => (typeof v === "string" ? JSON.parse(v) : v);
+		const cols = parse(first.cols) || [];
+		const rows = parse(first.rows) || [];
+		return rows.map(vals => {
+			const o = {};
+			for (let i = 0; i < cols.length; i++) o[cols[i]] = vals[i];
+			return o;
+		});
 	},
 
 	// Keep each priced account's comparable rates in ubm_app.rate_options, where

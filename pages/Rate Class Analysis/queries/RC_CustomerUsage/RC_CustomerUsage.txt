@@ -52,7 +52,9 @@ grp_key AS (
     FROM base
     WHERE acct_norm <> ''
     GROUP BY virtual_account_group_id
-)
+),
+-- One row per physical account per month.
+usage_rows AS (
 SELECT
     g.account_key,
     -- Show the utility's account number rather than the supplier's: it is the one
@@ -144,4 +146,15 @@ SELECT
 FROM base b
 INNER JOIN grp_key g ON g.virtual_account_group_id = b.virtual_account_group_id
 GROUP BY g.account_key, b.time_period
-ORDER BY location_name, account_code, b.time_period DESC;
+)
+-- Sent compactly: the column names once, then each row as a plain list of
+-- values in that order. Named rows repeat every column name on every row, and a
+-- portfolio as large as Royal Farms (24 months of a few hundred accounts) went
+-- over Appsmith's 5 MB response limit and the page could not load it at all.
+-- The page turns the lists back into named rows before using them.
+SELECT
+    (SELECT json_agg(e.key)
+     FROM json_each((SELECT row_to_json(x) FROM usage_rows x LIMIT 1)) e) AS cols,
+    COALESCE(json_agg((SELECT json_agg(e.value) FROM json_each(row_to_json(u)) e)
+                      ORDER BY u.location_name, u.account_code, u.month DESC), '[]'::json) AS rows
+FROM usage_rows u;
