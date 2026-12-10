@@ -43,15 +43,45 @@ WITH base AS (
       AND m.utility_type = 'ELECTRIC'
       AND m.time_period >= date_trunc('month', CURRENT_DATE) - INTERVAL '24 months'
 ),
--- The earliest account code in each virtual account group: the utility's number,
--- which the supply chain and the delivery chain both start from.
-grp_key AS (
+-- The earliest account code in each virtual account group: usually the utility's
+-- number, which the supply chain and the delivery chain both start from.
+grp_start AS (
     SELECT
         virtual_account_group_id,
-        (ARRAY_AGG(acct_norm ORDER BY time_period, acct_norm))[1] AS account_key
+        MAX(location_id)                                       AS location_id,
+        (ARRAY_AGG(acct_norm ORDER BY time_period, acct_norm))[1] AS chain_key,
+        bool_and(bill_type = 'Supply Only')                    AS is_supply
     FROM base
     WHERE acct_norm <> ''
     GROUP BY virtual_account_group_id
+),
+-- Some suppliers bill under their own number from the start, so the two chains
+-- share nothing above. Delmarva's supplier numbers carry the utility's inside
+-- them: Royal Farms 141 is delivered on 5500 8573 713 and supplied on
+-- 0550 0857 3713 7001 3800 09. Left apart, each half was priced against full
+-- (supply + delivery) rates: the delivery half showed a 197% "loss" and the
+-- supply half a saving, neither real. A supply chain whose number contains a
+-- delivery account's number at the same location (8 digits or more, so a short
+-- number cannot match by chance) is joined to that account; the longest match
+-- wins.
+grp_key AS (
+    SELECT
+        s.virtual_account_group_id,
+        s.chain_key,
+        COALESCE(
+            CASE WHEN s.is_supply THEN (
+                SELECT d.chain_key
+                FROM grp_start d
+                WHERE NOT d.is_supply
+                  AND d.location_id = s.location_id
+                  AND LENGTH(d.chain_key) >= 8
+                  AND d.chain_key <> s.chain_key
+                  AND POSITION(d.chain_key IN s.chain_key) > 0
+                ORDER BY LENGTH(d.chain_key) DESC, d.chain_key
+                LIMIT 1)
+            END,
+            s.chain_key)                                       AS account_key
+    FROM grp_start s
 ),
 -- One row per physical account per month.
 usage_rows AS (
@@ -70,8 +100,11 @@ SELECT
     MAX(b.vendor_name)      FILTER (WHERE b.bill_type = 'Supply Only') AS supplier_name,
     -- Non-null only once a supplier change has happened: the new account code
     -- differs from the key the chain started under.
+    -- Measured against the start of the supply chain itself, not the account key:
+    -- a supply chain joined to its delivery account above starts under a
+    -- different number and has not changed supplier.
     MAX(b.account_code)     FILTER (WHERE b.bill_type = 'Supply Only'
-                                      AND b.acct_norm <> g.account_key) AS supply_account_code,
+                                      AND b.acct_norm <> g.chain_key) AS supply_account_code,
     -- Virtual account identifiers, kept per stream so the report can show which
     -- virtual accounts were stitched into this physical account. Read through
     -- to_jsonb rather than named directly: the column is present on the reporting

@@ -716,7 +716,7 @@ export default {
 
 			// Ask UBM answers rate-saving questions from the prices kept here.
 			await storeValue("rc_progress", "Keeping the rate prices for Ask UBM…");
-			await RateClassData._saveRateOptions(customerId, analysed, portfolio);
+			await RateClassData._saveRateOptions(customerId, analysed, portfolio, Array.from(byAcct.keys()));
 
 			// On a single-account run the rate list is the point of the screen, so it
 			// also goes where the Rates tab reads from.
@@ -765,9 +765,12 @@ export default {
 	// utility's standard offer, enough for "which rate is cheaper" and "what would
 	// rate X cost" without storing every rider and errored schedule. An account
 	// that could not be priced this time keeps its earlier prices, so a dropped
-	// Arcadia call never wipes a good result. A failure here only warns: the run
-	// on screen is still complete.
-	async _saveRateOptions(customerId, analysed, portfolio) {
+	// Arcadia call never wipes a good result. Prices kept under an account key the
+	// customer no longer has are removed (allKeys is every account in this run's
+	// usage data): when a supplier's account is joined to its delivery account, its
+	// old half-priced rows would otherwise stay behind. A failure here only warns:
+	// the run on screen is still complete.
+	async _saveRateOptions(customerId, analysed, portfolio, allKeys) {
 		const keep = 10;
 		const num = (v, d) => (v == null || !isFinite(Number(v))) ? null : Number(Number(v).toFixed(d));
 		const statusById = {};
@@ -798,13 +801,16 @@ export default {
 				is_best: !!r.isBest, is_standard_offer: !!r.isUtilityDefaultPick
 			})) });
 		}
-		if (!accounts.length) return;
+		const current = (allKeys || []).map(String);
+		if (!accounts.length && !current.length) return;
 		try {
 			// A few accounts per call keeps each request small.
-			for (let i = 0; i < accounts.length; i += 15) {
+			// The current account list rides on the first call only.
+			for (let i = 0; i === 0 || i < accounts.length; i += 15) {
 				const part = accounts.slice(i, i + 15);
 				const payload = JSON.stringify({ cust: Number(customerId), by: appsmith.user.email || "unknown",
-					keys: part.map(x => x.key), rows: [].concat(...part.map(x => x.rows)) });
+					keys: part.map(x => x.key), rows: [].concat(...part.map(x => x.rows)),
+					current: i === 0 ? current : [] });
 				// The query receives this inside a quoted SQL literal.
 				await RC_saveRateOptions.run({ payload: payload.split("'").join("''") });
 			}

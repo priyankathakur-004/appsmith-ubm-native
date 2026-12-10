@@ -50,6 +50,7 @@ One electric account + one rate it was priced on.
 | `is_best` | boolean | Recommended rate: cheapest, cheaper than the bill, demand data reliable |
 | `is_standard_offer` | boolean | The utility's standard rate for the account |
 | `priced_at` | date | When the prices were worked out |
+| `comparable` | boolean | False when the bill and the rates cover different charges (e.g. a delivery-only bill against rates that include the energy) |
 
 ## Rules already applied
 
@@ -59,6 +60,12 @@ One electric account + one rate it was priced on.
   on the Rate Class Analysis page.
 - Per account, the 10 cheapest rates plus the utility's standard offer.
 - No rate is recommended (`is_best`) when the kW readings are unreliable.
+- `comparable` is worked out in Ask UBM with Rate Class Analysis's own test: the
+  account's standard rate (or its cheapest) must price within 0.4 to 2.5 times
+  the bill.
+- Rate Class Analysis joins a supplier's account to the utility account it
+  supplies when the supplier's number contains the utility's (same location,
+  8 digits or more), so both bills are priced together.
 
 ## What people say → what to use
 
@@ -76,7 +83,7 @@ Accounts that would save by switching rate, largest saving first:
 ```sql
 SELECT location_name, account, tariff_name, ROUND(billed_cost, 2) AS billed_cost, ROUND(modeled_cost, 2) AS modeled_cost, ROUND(saving, 2) AS saving, period_from, period_to, COUNT(*) OVER () AS total_count
 FROM rate_options
-WHERE is_best AND NOT demand_suspect
+WHERE is_best AND comparable AND NOT demand_suspect
 ORDER BY saving DESC NULLS LAST
 LIMIT 100
 ```
@@ -110,6 +117,8 @@ LIMIT 100
 
 ## Pitfalls
 
+- Quoting the saving of a row where `comparable` is false: the bill and the
+  rate cover different charges, so the figure is not a saving or a loss.
 - Adding savings of several rates for one account: an account can only be on
   one rate, so add one row per account.
 - Reading an empty result as "no saving": it usually means the accounts have

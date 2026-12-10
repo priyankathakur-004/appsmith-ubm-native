@@ -291,7 +291,16 @@ rate_options AS (
     -- Class Analysis runs in the app database (ubm_app.rate_options). The page
     -- loads the customer's rows and passes them in as JSON only when the query
     -- reads this table; otherwise it is empty.
-    SELECT r.*
+    -- comparable is Rate Class Analysis's like-for-like test: the account's
+    -- standard rate (or its cheapest, if none) must price within 0.4 to 2.5 times
+    -- what was billed. Outside that, the bill and the rate cover different
+    -- charges, e.g. a delivery-only bill against a rate that includes the energy
+    -- (Royal Farms 141 showed a 197% "loss").
+    SELECT r.*,
+           COALESCE(COALESCE(
+               MAX(r.modeled_cost) FILTER (WHERE r.is_standard_offer) OVER acct,
+               MIN(r.modeled_cost) OVER acct) / NULLIF(r.billed_cost, 0)
+               BETWEEN 0.4 AND 2.5, false) AS comparable
     FROM jsonb_to_recordset('{{ this.params.rates || "[]" }}'::jsonb) AS r(
         location_name text, account text, account_key text, vendor text, bill_types text,
         has_supply boolean, period_from date, period_to date, months int, annual_kwh numeric,
@@ -300,6 +309,7 @@ rate_options AS (
         modeled_cost numeric, modeled_energy numeric, modeled_demand numeric, modeled_other numeric,
         saving numeric, saving_pct numeric, rate_rank int, is_best boolean,
         is_standard_offer boolean, priced_at date)
+    WINDOW acct AS (PARTITION BY r.location_name, r.account_key)
 )
 SELECT * FROM (
 {{ this.params.sql || "SELECT 'no question' AS answer" }}
