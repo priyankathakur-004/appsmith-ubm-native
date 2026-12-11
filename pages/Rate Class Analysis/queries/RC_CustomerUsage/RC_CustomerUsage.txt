@@ -178,6 +178,9 @@ SELECT
     ROUND(COALESCE(SUM(COALESCE(b.total_charges_other, 0))       FILTER (WHERE b.bill_type = 'Supply Only'), 0)::numeric, 2) AS chg_other_sup
 FROM base b
 INNER JOIN grp_key g ON g.virtual_account_group_id = b.virtual_account_group_id
+-- The Run button on one account asks for that account only: the same rows the
+-- whole list would give it, without sending and unpacking every other account.
+WHERE '{{ this.params.key || "" }}' = '' OR g.account_key::text = '{{ this.params.key || "" }}'
 GROUP BY g.account_key, b.time_period
 )
 -- Sent compactly: the column names once, then each row as a plain list of

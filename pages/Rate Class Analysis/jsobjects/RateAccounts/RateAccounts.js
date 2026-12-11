@@ -174,7 +174,13 @@ export default {
 		// isn't, the supply account number identifies the supplier instead.
 		const supplierLabel = (supplier && RateAccounts._normUtility(supplier) !== RateAccounts._normUtility(vendor))
 			? supplier
-			: (supplyAcct ? `acct ${supplyAcct}` : (hasSupply ? "not distinguished in UBM" : ""));
+			: (supplyAcct
+				// Often the supplier bills under the delivery account's own number, and
+				// repeating that number in the Supplier column says nothing.
+				? (supplyAcct.replace(/\D/g, "") === String(acctCode || "").replace(/\D/g, "")
+					? "Supplier not named in UBM"
+					: `Supplier not named (supply account ${supplyAcct})`)
+				: (hasSupply ? "not distinguished in UBM" : ""));
 
 		return {
 			id: String(key), site, acctCode,

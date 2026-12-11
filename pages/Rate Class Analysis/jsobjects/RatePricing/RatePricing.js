@@ -238,8 +238,9 @@ export default {
 				isDA: /direct access/i.test(String(t.tariffName || "")),
 				// Hourly / real-time / day-ahead pricing: like TOU, savings depend on
 				// shifting load to cheap hours and are modeled on a default profile —
-				// even more profile-sensitive than TOU, so flag it as an estimate.
-				isRTP: /hourly pricing|real[\s-]?time|day[\s-]?ahead|\brtp\b/i.test(String(t.tariffName || "")),
+				// even more profile-sensitive than TOU, so flag it as an estimate. Some
+				// utilities name it only "Hourly" (BGE: "Large General - Secondary, Hourly").
+				isRTP: /\bhourly\b|real[\s-]?time|day[\s-]?ahead|\brtp\b/i.test(String(t.tariffName || "")),
 				modeledAnnualCost: modeled,
 				modeledEnergy: block.error ? null : Number(block.energyCost || 0),
 				modeledDemand: block.error ? null : Number(block.demandCost || 0),

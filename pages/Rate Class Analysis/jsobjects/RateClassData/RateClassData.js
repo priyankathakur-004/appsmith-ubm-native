@@ -118,20 +118,23 @@ export default {
 	// priced rate and its charge lines for every account, which is far more than
 	// localStorage will take, and a persisted copy would also serve a stale result
 	// back after a code change.
+	// Each write makes the page work out every widget again, which on a large
+	// customer is long enough to notice, so a value that is already empty is left
+	// alone. Before, clearing took several seconds of a single Run.
 	async _clearRun() {
-		await storeValue("rc_results", [], false);
-		await storeValue("rc_usage", [], false);
-		await storeValue("rc_all_tariffs", [], false);
-		await storeValue("rc_meta", {}, false);
-		await storeValue("rc_lineitems", null, false);
-		await storeValue("rc_portfolio", [], false);
-		await storeValue("rc_portfolio_meta", {}, false);
-		await storeValue("rc_portfolio_lineitems", {}, false);
-		await storeValue("rc_rates_by_acct", {}, false);
-		await storeValue("rc_accounts", {}, false);
-		await storeValue("rc_single_account", "", false);
-		await storeValue("rc_status", "");
-		await storeValue("rc_progress", "");
+		const empty = v => v == null || v === "" ||
+			(Array.isArray(v) ? !v.length : (typeof v === "object" && !Object.keys(v).length));
+		const clear = [
+			["rc_results", []], ["rc_usage", []], ["rc_all_tariffs", []], ["rc_meta", {}],
+			["rc_lineitems", null], ["rc_portfolio", []], ["rc_portfolio_meta", {}],
+			["rc_portfolio_lineitems", {}], ["rc_rates_by_acct", {}], ["rc_accounts", {}],
+			["rc_single_account", ""]
+		];
+		for (const [k, v] of clear) {
+			if (!empty(appsmith.store[k])) await storeValue(k, v, false);
+		}
+		if (!empty(appsmith.store.rc_status)) await storeValue("rc_status", "");
+		if (!empty(appsmith.store.rc_progress)) await storeValue("rc_progress", "");
 	},
 
 	// =====================================================================
@@ -378,14 +381,19 @@ export default {
 		// setting the message before it would leave the user staring at a blank
 		// status line while the 24-month query runs.
 		await RateClassData._clearRun();
-		await storeValue("rc_progress", "Loading usage for every account…");
+		await storeValue("rc_progress", onlyKey ? "Loading this account's usage…" : "Loading usage for every account…");
 		await storeValue("rc_screen", 1);
 
 		try {
-			// --- 1. One query for every account, 24 months ---
-			const raw = await RateClassData._usageRows();
+			// --- 1. One query, 24 months: every account, or only the one being run ---
+			// Fetching only that account is what makes a single Run start quickly:
+			// unpacking and rebuilding every account first took the best part of a
+			// minute on a large customer. Its rows are the same either way.
+			const raw = await RateClassData._usageRows(onlyKey);
 			const rows = Array.isArray(raw) ? raw : [];
-			if (!rows.length) {
+			// With one account asked for, an empty answer is reported below against
+			// that account, with the reason the list gives.
+			if (!rows.length && !onlyKey) {
 				const msg = "No ELECTRIC usage is recorded for this customer in the last 24 months, so there is nothing to price.";
 				showAlert("No electric usage found for this customer", "warning");
 				await storeValue("rc_status", msg);
@@ -722,7 +730,11 @@ export default {
 
 			// Ask UBM answers rate-saving questions from the prices kept here.
 			await storeValue("rc_progress", "Keeping the rate prices for Ask UBM…");
-			await RateClassData._saveRateOptions(customerId, analysed, portfolio, Array.from(byAcct.keys()));
+			// Only a run over every account knows which accounts the customer still has,
+			// so only that one may clear prices kept under accounts that are gone. A
+			// single Run fetches one account and would otherwise clear all the others.
+			await RateClassData._saveRateOptions(customerId, analysed, portfolio,
+				onlyKey ? [] : Array.from(byAcct.keys()));
 
 			// On a single-account run the rate list is the point of the screen, so it
 			// also goes where the Rates tab reads from.
@@ -753,8 +765,9 @@ export default {
 	// The usage query sends its rows compactly (the column names once, each row
 	// as a list of values) to stay under Appsmith's 5 MB response limit; this
 	// turns them back into named rows, as everything else here expects.
-	async _usageRows() {
-		const res = await RC_CustomerUsage.run();
+	// Given an account key, only that account's rows come back.
+	async _usageRows(key) {
+		const res = await RC_CustomerUsage.run({ key: key ? String(key).replace(/'/g, "''") : "" });
 		const first = (Array.isArray(res) ? res : [])[0] || {};
 		const parse = v => (typeof v === "string" ? JSON.parse(v) : v);
 		const cols = parse(first.cols) || [];
