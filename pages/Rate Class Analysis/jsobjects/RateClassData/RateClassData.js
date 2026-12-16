@@ -831,6 +831,7 @@ export default {
 					keys: part.map(x => x.key), rows: [].concat(...part.map(x => x.rows)),
 					current: i === 0 ? current : [] });
 				// The query receives this inside a quoted SQL literal.
+				await RateEntries._ready(() => typeof RC_saveRateOptions.run === "function");
 				await RC_saveRateOptions.run({ payload: payload.split("'").join("''") });
 			}
 		} catch (e) {

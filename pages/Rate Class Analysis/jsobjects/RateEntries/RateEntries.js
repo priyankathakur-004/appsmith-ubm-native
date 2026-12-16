@@ -28,11 +28,21 @@ export default {
 	// =====================================================================
 	// Database
 	// =====================================================================
+	// Wait until a query can be called. Appsmith takes the run function off every
+	// query while it sends one, and puts it back the next time it works the page
+	// out. An answer that arrives in between leaves the next query uncallable ("run
+	// is not a function"), so any query called straight after another needs this.
+	// Writing to the store is what makes Appsmith work the page out again.
+	async _ready(check) {
+		for (let i = 1; i <= 10 && !check(); i++) await storeValue("rc_tick", Date.now() + i, false);
+	},
+
 	// Entries for one customer. A missing table means the feature is not set up yet,
 	// which is the same as having no entries; any other failure is thrown, because a
 	// run that quietly ignored saved figures would give a different answer.
 	async load(customerId) {
 		try {
+			await RateEntries._ready(() => typeof RC_fetchEntries.run === "function");
 			const res = await RC_fetchEntries.run({ cust: Number(customerId) || 0 });
 			return Array.isArray(res) ? res : [];
 		} catch (e) {
