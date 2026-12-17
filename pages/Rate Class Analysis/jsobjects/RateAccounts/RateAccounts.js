@@ -405,12 +405,48 @@ export default {
 		"comed": "commonwealth edison",
 		"com ed": "commonwealth edison",
 		"jcpl": "jersey central power",
-		"pseg": "public service electric"
+		"pseg": "public service electric",
+		"ku energy": "kentucky util",
+		"heco": "hawaiian electric",
+		"hawaii electric light": "hawaiian electric light",
+		"owen electric ky": "owen electric",
+		"south central oh power": "south central power",
+		"city williamstown util dept": "williamstown util",
+		"bethel village util": "village bethel",
+		"grgtwnutil": "village georgetown",
+		"bge": "baltimore gas & electric",
+		"pepco": "potomac electric power",
+		"met-ed": "metropolitan edison",
+		"peco-payment processing": "peco energy",
+		"pse&g": "public service electric & gas",
+		"dominion virginia power": "dominion energy",
+		"dominion energy north carolina": "dominion energy",
+		"duke energy progress": "duke energy (progress energy carolinas",
+		"novec": "northern virginia electric",
+		"southern md electric -smeco": "southern maryland electric",
+		"anec-a&n electric": "a & n electric",
+		"bvu authority": "bristol virginia util",
+		"city dover util": "dover city",
+		"city lumberton": "lumberton city",
+		"city wilson": "wilson energy",
+		"mayor & council middletown": "town middletown"
 	},
 
+	// Alias keys and values are written in the form this returns before the lookup.
 	_normUtility(name) {
 		const n = String(name || "").toLowerCase()
+			.replace(/['’]/g, "")
 			.replace(/[.,]/g, " ")
+			// UBM puts its own vendor number after some names: "Duke Energy 1094",
+			// "BGE (9701)", "... COOPERATIVE (SVEC 10683)".
+			.replace(/\([^()]*\d{3,}[^()]*\)\s*$/, " ")
+			.replace(/\s\d{3,}\s*$/, " ")
+			// One kind of company, spelled several ways: "R E M C", "Rural EMC", "REMC".
+			.replace(/\b(r ?e ?m ?c|rural e ?m ?c)\b/g, "remc")
+			.replace(/\bco-?op(erative)?\b/g, " ")
+			.replace(/\b(utility|utilities|utils?)\b/g, "util")
+			.replace(/\belec\b/g, "electric")
+			.replace(/\blt\b/g, "light")
 			.replace(/\b(co|corp|inc|llc|lp|company|the|of|and)\b/g, " ")
 			.replace(/\s+/g, " ").trim();
 		return RateAccounts._UTILITY_ALIASES[n] || n;
